@@ -98,7 +98,7 @@ const getApiUrl = () => {
 
 const API_URL = getApiUrl(); 
 // Shown next to the logo; keep in step with APP_VERSION in codemagic.yaml.
-const APP_VERSION = "4.7.1";
+const APP_VERSION = "4.8.0";
 const AUTO_SAVE_DELAY = 5000;
 const PERIODIC_SAVE_INTERVAL = 300000;
 
@@ -681,6 +681,7 @@ function LoggingModeDropdown({ isOpen, onOpen, onClose, onHoverClose, onTrigger,
           <a href="/stat-book" onClick={onClose} className="ios-dropdown-item">Stat Book Mode</a>
           <a href="/match-tracking" onClick={onClose} className="ios-dropdown-item">Match Mode</a>
           <a href="/classic" onClick={onClose} className="ios-dropdown-item">Classic Mode</a>
+          <a href="/score" onClick={onClose} className="ios-dropdown-item">Score Only Mode</a>
         </div>
       )}
     </div>

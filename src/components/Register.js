@@ -4,6 +4,7 @@ import { useAuth } from './AuthContext';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import './login.css'; // reuse shared styles
+import SaleBanner from "./SaleBanner";
 
 
 const getApiUrl = () => {
@@ -87,6 +88,7 @@ const Register = () => {
 
   return (
     <div className="login-page">
+      <SaleBanner />
       <div className="login-container">
         <div className="login-box">
           <img

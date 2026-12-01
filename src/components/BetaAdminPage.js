@@ -111,6 +111,14 @@ const escapeHtml = (s = "") =>
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
 
+// Paid and still inside the paid period. "canceling" = turned off auto-renew but keeps Premium
+// until current_period_end (same rule as hasPremium in AuthContext / server utils/premium.js).
+const isPayingSub = (u) => {
+  const sub = u?.subscription || {};
+  if (!["active", "canceling", "trialing"].includes(sub.status)) return false;
+  return !sub.current_period_end || new Date(sub.current_period_end) > new Date();
+};
+
 const BetaAdminPage = ({ isMobile = false, isNative = false }) => {
   const { token, user } = useAuth();
 
@@ -144,6 +152,10 @@ const BetaAdminPage = ({ isMobile = false, isNative = false }) => {
   const [sendingEmail, setSendingEmail] = useState(false);
   const [emailProgress, setEmailProgress] = useState({ sent: 0, total: 0, skipped: 0 });
   const [respectConsent, setRespectConsent] = useState(true);
+  // Scheduled emails: the same subject/body/recipients, sent by the server at a set time.
+  const [scheduleAt, setScheduleAt] = useState(""); // datetime-local value, admin's local time
+  const [scheduling, setScheduling] = useState(false);
+  const [scheduledEmails, setScheduledEmails] = useState({ upcoming: [], recent: [] });
 
   // Editor UX
   const [showPreview, setShowPreview] = useState(true);
@@ -169,6 +181,15 @@ const BetaAdminPage = ({ isMobile = false, isNative = false }) => {
   const [pushAudience, setPushAudience] = useState("all");
   const [pushPreview, setPushPreview] = useState(null); // recipient count for the current inputs
   const [pushBusy, setPushBusy] = useState(false);
+  // Opt-in numbers: devices with notifications on, by platform, and which kinds are on.
+  const [pushStats, setPushStats] = useState(null);
+  useEffect(() => {
+    if (!showPushSection || !token) return;
+    axios
+      .get(`${API_URL}/api/push/stats`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((res) => setPushStats(res.data))
+      .catch(() => setPushStats({ error: true }));
+  }, [showPushSection, token]);
 
   // Filters
   const [filters, setFilters] = useState({
@@ -215,7 +236,7 @@ const BetaAdminPage = ({ isMobile = false, isNative = false }) => {
       const status = u.subscription?.status;
       const isFormer = formerStripeStatuses.has(status);
 
-      if (status === "active") subscribers++;
+      if (isPayingSub(u)) subscribers++;
       else if (isFormer) formerSubscribers++;
     });
 
@@ -378,9 +399,9 @@ const BetaAdminPage = ({ isMobile = false, isNative = false }) => {
         const status = u.subscription?.status;
         const isFormer = formerStripeStatuses.has(status);
 
-        if (filters.subscriptionStatus === "active") return status === "active";
+        if (filters.subscriptionStatus === "active") return isPayingSub(u);
         if (filters.subscriptionStatus === "former") return isFormer;
-        if (filters.subscriptionStatus === "free") return status !== "active" && !isFormer;
+        if (filters.subscriptionStatus === "free") return !isPayingSub(u) && !isFormer;
         return true;
       });
     }
@@ -467,7 +488,7 @@ const BetaAdminPage = ({ isMobile = false, isNative = false }) => {
       } else if (sortKey === "subscriptionStatus") {
         const getStatusOrder = (u) => {
           const st = u.subscription?.status;
-          if (st === "active") return 2;
+          if (isPayingSub(u)) return 2;
           if (["canceled", "cancelled"].includes(st)) return 1;
           return 0;
         };
@@ -530,6 +551,80 @@ const BetaAdminPage = ({ isMobile = false, isNative = false }) => {
       setSelectedUsers(all);
     }
   };
+
+const loadScheduledEmails = useCallback(async () => {
+  if (!token) return;
+  try {
+    const res = await axios.get(`${API_URL}/api/scheduled-emails`, { headers: { Authorization: `Bearer ${token}` } });
+    setScheduledEmails({ upcoming: res.data.upcoming || [], recent: res.data.recent || [] });
+  } catch (err) {
+    console.warn("Scheduled emails load failed:", err?.response?.data?.message || err.message);
+  }
+}, [token]);
+
+useEffect(() => {
+  if (showEmailSection) loadScheduledEmails();
+}, [showEmailSection, loadScheduledEmails]);
+
+const handleScheduleEmail = async () => {
+  if (!emailSubject.trim() || !emailBody.trim()) {
+    alert("Please fill in both subject and body.");
+    return;
+  }
+  if (!scheduleAt) {
+    alert("Pick a date and time to send.");
+    return;
+  }
+  const when = new Date(scheduleAt); // datetime-local is read as this device's local time
+  if (Number.isNaN(when.getTime()) || when.getTime() < Date.now()) {
+    alert("Pick a time in the future.");
+    return;
+  }
+  if (selectedUsers.size === 0) {
+    alert("No users selected.");
+    return;
+  }
+  const recipients = sortedUsers.filter((u) => selectedUsers.has(u._id) && u.email);
+  const eligible = respectConsent ? recipients.filter((u) => u.consentToEmails) : recipients;
+  if (eligible.length === 0) {
+    alert("No eligible users (consent check might be filtering them out).");
+    return;
+  }
+  const whenLabel = when.toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+  if (!window.confirm(`Schedule "${emailSubject.trim()}" to ${eligible.length} user(s) on ${whenLabel}?`)) return;
+
+  setScheduling(true);
+  try {
+    await axios.post(
+      `${API_URL}/api/scheduled-emails`,
+      {
+        subject: emailSubject,
+        html: emailBody,
+        sendAt: when.toISOString(),
+        respectConsent,
+        recipients: eligible.map((u) => ({ email: u.email, userId: u._id })),
+      },
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    alert(`Scheduled for ${whenLabel}.`);
+    setScheduleAt("");
+    loadScheduledEmails();
+  } catch (err) {
+    alert("Couldn't schedule the email: " + (err.response?.data?.message || err.message));
+  } finally {
+    setScheduling(false);
+  }
+};
+
+const cancelScheduledEmail = async (id, subject) => {
+  if (!window.confirm(`Cancel "${subject}"? It won't be sent.`)) return;
+  try {
+    await axios.delete(`${API_URL}/api/scheduled-emails/${id}`, { headers: { Authorization: `Bearer ${token}` } });
+  } catch (err) {
+    alert(err.response?.data?.message || err.message);
+  }
+  loadScheduledEmails();
+};
 
 const handleSendEmails = async () => {
   if (!emailSubject.trim() || !emailBody.trim()) {
@@ -748,7 +843,11 @@ const handleSendEmails = async () => {
 
   const getSubscriptionIcon = (u) => {
     const status = u.subscription?.status;
-    if (status === "active") return "💎 Pro";
+    if (isPayingSub(u)) {
+      return status === "canceling"
+        ? `💎 Pro (cancels ${dayjs(u.subscription.current_period_end).format("MMM D")})`
+        : "💎 Pro";
+    }
     if (status === "canceled" || status === "cancelled") return "⏸️ Former";
     return "🆓 Free";
   };
@@ -863,6 +962,109 @@ const handleSendEmails = async () => {
     );
   };
 
+
+  // ── Users as cards (phones) ────────────────────────────────────────────────
+  const MOBILE_SORTS = [
+    ["lastSeen", "Last seen"],
+    ["createdAt", "Registered"],
+    ["subscriptionStatus", "Plan"],
+    ["subscription.current_period_end", "Sub end"],
+    ["matchesCount", "Matches"],
+    ["videoUse", "Video use"],
+    ["email", "Email"],
+  ];
+
+  const renderUserCards = (list) => (
+    <div style={{ marginBottom: 10 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
+        <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}>
+          <input type="checkbox" checked={selectedUsers.size === sortedUsers.length && sortedUsers.length > 0} onChange={handleSelectAll} />
+          Select all
+        </label>
+        <select
+          value={sortKey}
+          onChange={(e) => { setSortKey(e.target.value); setSortDirection("desc"); }}
+          style={{ marginLeft: "auto", padding: "6px 8px", borderRadius: 6, border: "1px solid #ccc", fontSize: 13 }}
+          aria-label="Sort by"
+        >
+          {MOBILE_SORTS.map(([key, label]) => <option key={key} value={key}>Sort: {label}</option>)}
+        </select>
+        <button
+          type="button"
+          onClick={() => setSortDirection(sortDirection === "desc" ? "asc" : "desc")}
+          style={{ padding: "6px 10px", borderRadius: 6, border: "1px solid #ccc", background: "#fff", fontSize: 13 }}
+          aria-label="Reverse sort"
+        >
+          {sortDirection === "desc" ? "↓" : "↑"}
+        </button>
+      </div>
+
+      {list.map((u) => {
+        const rm = roleMeta[normalizeRole(u.volleyballRole)] || roleMeta.other;
+        const teamsList = normalizeTeams(u.teams);
+        const selected = selectedUsers.has(u._id);
+        return (
+          <div
+            key={u._id}
+            style={{
+              border: `1px solid ${selected ? "#2563EB" : "#ddd"}`,
+              borderRadius: 10,
+              padding: 12,
+              marginBottom: 10,
+              background: selected ? "#e3f2fd" : u.isOnline ? "#f0fff4" : rm.rowBg || "#fff",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
+              <input type="checkbox" checked={selected} onChange={() => handleSelectUser(u._id)} style={{ marginTop: 3, width: 18, height: 18 }} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontWeight: 800, fontSize: 14, overflowWrap: "anywhere" }}>{u.email}</div>
+                <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, marginTop: 6, fontSize: 12 }}>
+                  <span style={{ fontWeight: 700 }}>{getSubscriptionIcon(u)}</span>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "2px 8px", borderRadius: 999, background: "#fff", border: "1px solid rgba(0,0,0,0.08)", fontWeight: 800 }}>
+                    <span style={{ width: 8, height: 8, borderRadius: 99, background: rm.dot }} />
+                    {rm.label}
+                  </span>
+                  {(u.recentPlatforms || []).map((pl, i) => (
+                    <span key={i} title={pl}>{pl === "ios" ? "🍎" : pl === "android" ? "🤖" : "🌐"}</span>
+                  ))}
+                  <span title={u.consentToEmails ? "Emails: opted in" : "Emails: not opted in"}>📧{u.consentToEmails ? "✅" : "❌"}</span>
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px 12px", marginTop: 10, fontSize: 12, color: "#444" }}>
+              <div><span style={{ color: "#888" }}>Status </span>{getOnlineStatus(u)}</div>
+              <div><span style={{ color: "#888" }}>Matches </span><strong>{u.matchesCount || 0}</strong></div>
+              <div><span style={{ color: "#888" }}>Registered </span>{u.createdAt ? dayjs(u.createdAt).format("YYYY-MM-DD") : "-"}</div>
+              <div><span style={{ color: "#888" }}>Sub end </span>{getSubscriptionEndDate(u)}</div>
+            </div>
+
+            {teamsList.length > 0 && (
+              <div style={{ marginTop: 8, fontSize: 12, color: "#333", overflowWrap: "anywhere" }}>
+                <span style={{ color: "#888" }}>Teams </span>
+                {teamsList.slice(0, 3).join(" · ")}
+                {teamsList.length > 3 && <span style={{ color: "#666" }}> + {teamsList.length - 3} more</span>}
+              </div>
+            )}
+
+            {videoUseTotal(u) > 0 && (
+              <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 8 }}>
+                {VIDEO_FEATURES.filter((f) => featureCount(u, f.key) > 0).map((f) => (
+                  <span key={f.key} style={{
+                    fontSize: 11, padding: "2px 7px", borderRadius: 99, fontWeight: 700, whiteSpace: "nowrap",
+                    background: f.bg, border: `1px solid ${f.border}`, color: f.color,
+                  }}>
+                    {f.icon} {u.featureUsage[f.key].count}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+
   return (
     <div style={{
       padding: isMobile ? 12 : 20,
@@ -911,12 +1113,12 @@ const handleSendEmails = async () => {
       )}
 
       {/* Stats */}
-      <div style={{ display: "flex", gap: 20, marginBottom: 30, flexWrap: "wrap" }}>
+      <div style={{ display: "flex", gap: isMobile ? 10 : 20, marginBottom: isMobile ? 16 : 30, flexWrap: "wrap" }}>
         <div
           style={{
             flex: 1,
-            minWidth: 140,
-            padding: 15,
+            minWidth: isMobile ? "calc(50% - 5px)" : 140,
+            padding: isMobile ? 10 : 15,
             backgroundColor: "#f5f5f5",
             borderRadius: 8,
           }}
@@ -927,8 +1129,8 @@ const handleSendEmails = async () => {
         <div
           style={{
             flex: 1,
-            minWidth: 140,
-            padding: 15,
+            minWidth: isMobile ? "calc(50% - 5px)" : 140,
+            padding: isMobile ? 10 : 15,
             backgroundColor: "#e3f2fd",
             borderRadius: 8,
           }}
@@ -939,8 +1141,8 @@ const handleSendEmails = async () => {
         <div
           style={{
             flex: 1,
-            minWidth: 140,
-            padding: 15,
+            minWidth: isMobile ? "calc(50% - 5px)" : 140,
+            padding: isMobile ? 10 : 15,
             backgroundColor: "#fff3e0",
             borderRadius: 8,
           }}
@@ -951,8 +1153,8 @@ const handleSendEmails = async () => {
         <div
           style={{
             flex: 1,
-            minWidth: 140,
-            padding: 15,
+            minWidth: isMobile ? "calc(50% - 5px)" : 140,
+            padding: isMobile ? 10 : 15,
             backgroundColor: "#e8f5e9",
             borderRadius: 8,
           }}
@@ -963,8 +1165,8 @@ const handleSendEmails = async () => {
         <div
           style={{
             flex: 1,
-            minWidth: 140,
-            padding: 15,
+            minWidth: isMobile ? "calc(50% - 5px)" : 140,
+            padding: isMobile ? 10 : 15,
             backgroundColor: "#c8e6c9",
             borderRadius: 8,
           }}
@@ -975,8 +1177,8 @@ const handleSendEmails = async () => {
         <div
           style={{
             flex: 1,
-            minWidth: 140,
-            padding: 15,
+            minWidth: isMobile ? "calc(50% - 5px)" : 140,
+            padding: isMobile ? 10 : 15,
             backgroundColor: "#fff9c4",
             borderRadius: 8,
           }}
@@ -987,8 +1189,8 @@ const handleSendEmails = async () => {
         <div
           style={{
             flex: 1,
-            minWidth: 140,
-            padding: 15,
+            minWidth: isMobile ? "calc(50% - 5px)" : 140,
+            padding: isMobile ? 10 : 15,
             backgroundColor: "#ffe0b2",
             borderRadius: 8,
           }}
@@ -1009,7 +1211,7 @@ const handleSendEmails = async () => {
             const uses = users.reduce((n, u) => n + featureCount(u, f.key), 0);
             const weekAgo = dayjs().subtract(7, "day");
             const thisWeek = usersUsing.filter((u) => dayjs(u.featureUsage[f.key].lastUsed).isAfter(weekAgo)).length;
-            const premium = usersUsing.filter((u) => u.subscription?.status === "active").length;
+            const premium = usersUsing.filter((u) => isPayingSub(u)).length;
             const totalMs = users.reduce((n, u) => n + (u.featureUsage?.[f.key]?.totalMs || 0), 0);
             const active = filters.videoFeature === f.key;
             return (
@@ -1347,19 +1549,19 @@ const handleSendEmails = async () => {
       <div style={{ marginBottom: 20, display: "flex", gap: 10, flexWrap: "wrap" }}>
         <button
           onClick={() => setShowEmailSection(!showEmailSection)}
-          style={primaryBtn("#111")}
+          style={{ ...primaryBtn("#111"), ...(isMobile ? { flex: "1 1 100%" } : {}) }}
         >
           {showEmailSection ? "Hide Email Section" : "Send Email to Selected"}
         </button>
         <button
           onClick={() => setShowNotifSection(!showNotifSection)}
-          style={primaryBtn("#6B7280")}
+          style={{ ...primaryBtn("#6B7280"), ...(isMobile ? { flex: "1 1 100%" } : {}) }}
         >
           {showNotifSection ? "Hide Notification Section" : "Send Notification to Selected"}
         </button>
         <button
           onClick={() => setShowPushSection(!showPushSection)}
-          style={primaryBtn("#7C3AED")}
+          style={{ ...primaryBtn("#7C3AED"), ...(isMobile ? { flex: "1 1 100%" } : {}) }}
         >
           {showPushSection ? "Hide Push Section" : "📣 Send Push Notification"}
         </button>
@@ -1502,6 +1704,76 @@ const handleSendEmails = async () => {
                 : "Send Email"}
             </button>
           </div>
+
+          {/* Schedule for later: the server sends it at that time, even with this page closed */}
+          <div style={{ marginTop: 16, paddingTop: 14, borderTop: "1px solid #e5e7eb" }}>
+            <label style={{ display: "block", fontWeight: "bold", marginBottom: 6 }}>
+              Or schedule it for later:
+            </label>
+            <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+              <input
+                type="datetime-local"
+                value={scheduleAt}
+                onChange={(e) => setScheduleAt(e.target.value)}
+                style={{ ...inputStyle, width: isMobile ? "100%" : 240 }}
+              />
+              <button
+                onClick={handleScheduleEmail}
+                disabled={scheduling || !scheduleAt}
+                style={{ ...(scheduling || !scheduleAt ? disabledBtn : primaryBtn("#2563EB")), ...(isMobile ? { flex: "1 1 100%" } : {}) }}
+              >
+                {scheduling ? "Scheduling…" : "Schedule Email"}
+              </button>
+            </div>
+            <div style={{ fontSize: 12, color: "#666", marginTop: 6 }}>
+              Time is in your time zone ({Intl.DateTimeFormat().resolvedOptions().timeZone}). Sends to the users selected now;
+              anyone who turns off emails before then is skipped.
+            </div>
+          </div>
+
+          {/* Scheduled and recently sent */}
+          {(scheduledEmails.upcoming.length > 0 || scheduledEmails.recent.length > 0) && (
+            <div style={{ marginTop: 18 }}>
+              <h4 style={{ margin: "0 0 8px" }}>Scheduled emails</h4>
+              {scheduledEmails.upcoming.length === 0 && (
+                <div style={{ fontSize: 13, color: "#666", marginBottom: 8 }}>Nothing scheduled.</div>
+              )}
+              {scheduledEmails.upcoming.map((e) => (
+                <div key={e._id} style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "8px 10px", marginBottom: 6, background: "#fff", border: "1px solid #ddd", borderRadius: 8 }}>
+                  <div style={{ flex: 1, minWidth: 200 }}>
+                    <div style={{ fontWeight: 700, overflowWrap: "anywhere" }}>{e.subject}</div>
+                    <div style={{ fontSize: 12, color: "#555" }}>
+                      {e.status === "sending" ? `Sending now… ${e.sentCount || 0} sent` : `🕒 ${dayjs(e.sendAt).format("ddd MMM D, h:mm A")}`}
+                      {" · "}{e.recipientCount} recipient{e.recipientCount === 1 ? "" : "s"}
+                      {e.respectConsent ? " · consent checked" : ""}
+                    </div>
+                  </div>
+                  {e.status === "scheduled" && (
+                    <button onClick={() => cancelScheduledEmail(e._id, e.subject)} style={{ ...primaryBtn("#6B7280"), fontSize: 12, padding: "6px 12px" }}>
+                      Cancel
+                    </button>
+                  )}
+                </div>
+              ))}
+              {scheduledEmails.recent.length > 0 && (
+                <details style={{ marginTop: 8 }}>
+                  <summary style={{ cursor: "pointer", fontSize: 13, color: "#555" }}>Recently sent or canceled ({scheduledEmails.recent.length})</summary>
+                  {scheduledEmails.recent.map((e) => (
+                    <div key={e._id} style={{ fontSize: 12, color: "#444", padding: "6px 0", borderBottom: "1px solid #eee" }}>
+                      <strong>{e.status === "sent" ? "✅ Sent" : e.status === "canceled" ? "⏹ Canceled" : "⚠️ Failed"}</strong>
+                      {" · "}<span style={{ overflowWrap: "anywhere" }}>{e.subject}</span>
+                      {" · "}{dayjs(e.sentAt || e.sendAt).format("MMM D, h:mm A")}
+                      {e.status !== "canceled" && ` · ${e.sentCount || 0} sent, ${e.skippedCount || 0} skipped, ${e.failedCount || 0} failed`}
+                      {e.error && <div style={{ color: "#b91c1c" }}>{e.error}</div>}
+                    </div>
+                  ))}
+                </details>
+              )}
+              <button onClick={loadScheduledEmails} style={{ marginTop: 8, background: "none", border: "none", padding: 0, color: "#2563EB", fontWeight: 700, fontSize: 12, cursor: "pointer" }}>
+                Refresh list
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -1615,6 +1887,28 @@ const handleSendEmails = async () => {
           }}
         >
           <h3>📣 Push Notification</h3>
+          {pushStats && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 10, margin: "0 0 12px" }}>
+              {pushStats.error ? (
+                <span style={{ fontSize: 13, color: "#b91c1c" }}>Couldn't load opt-in numbers (server needs the 4.8 /api/push/stats route).</span>
+              ) : (
+                [
+                  ["People with notifications on", pushStats.users],
+                  ["iPhone devices", pushStats.devices?.ios],
+                  ["Android devices", pushStats.devices?.android],
+                  ["New devices, last 7 days", pushStats.newDevices7d],
+                  ["Match summaries on", pushStats.prefs?.matchSummaries],
+                  ["Daily game reminder on", pushStats.prefs?.dailyGame],
+                  ["News & tips on", pushStats.prefs?.news],
+                ].map(([label, n]) => (
+                  <div key={label} style={{ background: "#fff", border: "1px solid #ddd", borderRadius: 8, padding: "8px 12px", minWidth: 120 }}>
+                    <div style={{ fontSize: 20, fontWeight: 800 }}>{n ?? 0}</div>
+                    <div style={{ fontSize: 12, color: "#555" }}>{label}</div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
           <p style={{ fontSize: 13, color: "#555", marginTop: 0 }}>
             Goes to phones. Only users who turned on <b>News &amp; tips</b> in the app (and have
             notifications on) receive it.
@@ -1848,8 +2142,11 @@ const handleSendEmails = async () => {
               </div>
             </div>
 
+            {/* Users on a phone: one card per user, with a sort menu in place of the column headers */}
+            {isMobile && renderUserCards(pagedUsers)}
+
             {/* User Table */}
-            <div style={{ overflowX: "auto", WebkitOverflowScrolling: "touch", marginBottom: 10 }}>
+            {!isMobile && (<div style={{ overflowX: "auto", WebkitOverflowScrolling: "touch", marginBottom: 10 }}>
             <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 800 }}>
               <thead>
                 <tr style={{ backgroundColor: "#f5f5f5" }}>
@@ -1951,7 +2248,7 @@ const handleSendEmails = async () => {
                 })}
               </tbody>
             </table>
-            </div>
+            </div>)}
 
             {/* Pagination controls — bottom */}
             {pageSize !== "all" && totalPages > 1 && (

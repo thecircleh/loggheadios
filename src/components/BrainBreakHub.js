@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate, Navigate } from 'react-router-dom';
 import { useAuth } from './AuthContext';
 import { loadLocalProgress, mergeProgress, fetchAllGameProgress } from '../utils/gameProgress';
+import PushPrompt from './PushPrompt';
 
 // Brain Break games. Subscribers play everything; free users get one game a day,
 // rotating through this list in order (same game for everyone on a given day).
@@ -150,6 +151,9 @@ export default function BrainBreakHub({ isNative = false }) {
           <SlotMachine target={todayIdx} onDone={markSpun} />
         )
       )}
+
+      {/* After today's game is revealed: offer the 9 AM reminder for tomorrow's free game */}
+      {!isSubscriber && spunToday && <PushPrompt kind="dailyGame" />}
 
       <div style={{ display: 'grid', gap: 12 }}>
         {GAMES.map((g, idx) => {

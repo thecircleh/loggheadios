@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useAuth } from "./AuthContext";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 import axios from "axios";
 import { Country, State } from "country-state-city";
 import "./Profile.css";
@@ -8,6 +8,8 @@ import SubscriptionButtons from "./SubscriptionButtons";
 import TeamNameBuilder from "./TeamNameBuilder";
 import PushNotificationSettings from "./PushNotificationSettings";
 import StreamKeySettings from "./StreamKeySettings";
+import PushPrompt from "./PushPrompt";
+import { isPushSupported, getPushPermission, isPushEnabledHere } from "../utils/pushNotifications";
 
 const getApiUrl = () => {
   const h = window.location.hostname;
@@ -19,15 +21,40 @@ const getApiUrl = () => {
 
 const API_URL = getApiUrl();
 
+// Profile screens, in menu order. Keys are the ?section= values.
+const SECTION_TITLES = {
+  players: "My Players",
+  subscription: "Subscription",
+  gifts: "Gift Codes",
+  streaming: "Live Streaming",
+  notifications: "Notifications",
+  teams: "Teams",
+  account: "Account & Location",
+};
+
 const Profile = ({ setCurrentMatchId, isNative }) => {
   const { user, token, removeToken, loading, refreshUser, hasGiftSubscription, hasPremium } =
     useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+
+  // Profile is a short menu; each row opens one screen at /profile?section=<id>.
+  // Links such as /profile?section=subscription (Stripe return, website, sale banners) open that screen.
+  const requestedSection = new URLSearchParams(location.search).get("section") || "";
+  const section = SECTION_TITLES[requestedSection] ? requestedSection : "";
+  const openSection = (id) => navigate(`/profile?section=${id}`);
+  const backToMenu = () => navigate("/profile");
+  // New screen: start at the top and clear the last screen's message (a checkout return keeps its own).
+  const keepMessageRef = useRef(false);
+  useEffect(() => {
+    window.scrollTo(0, 0);
+    if (keepMessageRef.current) keepMessageRef.current = false;
+    else setMessage("");
+  }, [section]);
 
   const AUTO_SAVE_DEBOUNCE_MS = 700;
   const hasLoadedRef = useRef(false);
   const saveTimerRef = useRef(null);
-  const subscriptionRef = useRef(null);
 
   const [saveStatus, setSaveStatus] = useState(""); // '', 'Saving…', 'Saved', 'Error'
 
@@ -75,6 +102,18 @@ const Profile = ({ setCurrentMatchId, isNative }) => {
   const [showClaimPanel,  setShowClaimPanel]  = useState(false);
   const [availableTeams,  setAvailableTeams]  = useState([]);
   const [loadingClaim,    setLoadingClaim]    = useState(false);
+  const [justClaimed,     setJustClaimed]     = useState(false); // shows the notifications card
+
+  // Notifications row hint on the menu: "On" | "Off" | "Blocked" (apps only).
+  const [pushState, setPushState] = useState(null);
+  useEffect(() => {
+    if (section || !isPushSupported()) return undefined;
+    let cancelled = false;
+    Promise.all([isPushEnabledHere(), getPushPermission()])
+      .then(([on, perm]) => { if (!cancelled) setPushState(on ? "On" : perm === "denied" ? "Blocked" : "Off"); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [section]);
 
   const loadClaimedPlayers = useCallback(async () => {
     if (!user?.id) return;
@@ -156,6 +195,7 @@ const Profile = ({ setCurrentMatchId, isNative }) => {
         headers: { Authorization: `Bearer ${token}` },
       });
       await Promise.all([loadClaimedPlayers(), loadTeamsAndPlayers()]);
+      setJustClaimed(true);
     } catch {
       showMessage('Failed to claim player', 'error');
     } finally {
@@ -209,6 +249,8 @@ const Profile = ({ setCurrentMatchId, isNative }) => {
         withCredentials: true,
       });
       setSaveStatus("Saved ✓");
+      // Home shows "Start here: add your team" until the account has a team; keep it current.
+      if ((payload.teams || []).length !== (user.teams || []).length) refreshUser();
       setTimeout(() => setSaveStatus(""), 1500);
     } catch (err) {
       console.error("Auto-save failed:", err);
@@ -370,7 +412,7 @@ const Profile = ({ setCurrentMatchId, isNative }) => {
             withCredentials: true,
           });
           const count = res.data.codes?.length || 1;
-          showMessage(`Gift purchase successful — ${count} code${count > 1 ? "s" : ""} added to My Gift Codes below.`);
+          showMessage(`Gift purchase successful — ${count} code${count > 1 ? "s" : ""} added to your gift codes.`);
           await loadMyCodes();
         } else {
           showMessage("Purchase successful.");
@@ -384,7 +426,9 @@ const Profile = ({ setCurrentMatchId, isNative }) => {
           "error"
         );
       }
-      window.history.replaceState({}, document.title, window.location.pathname);
+      // A gift purchase moves to Gift Codes; keep the success message through that switch.
+      if (purchaseType === "gift_subscription" && section !== "gifts") keepMessageRef.current = true;
+      navigate(`/profile?section=${purchaseType === "gift_subscription" ? "gifts" : "subscription"}`, { replace: true });
     };
 
     processCheckout();
@@ -394,16 +438,6 @@ const Profile = ({ setCurrentMatchId, isNative }) => {
   useEffect(() => {
     if (user?.id && token) loadMyCodes();
   }, [user?.id, token, loadMyCodes]);
-
-  // Scroll to subscription section
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("section") === "subscription" && subscriptionRef.current) {
-      setTimeout(() => {
-        subscriptionRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
-      }, 300);
-    }
-  }, []);
 
   const redeemGift = async () => {
     try {
@@ -493,9 +527,39 @@ const Profile = ({ setCurrentMatchId, isNative }) => {
   if (loading) return <p style={{ textAlign: "center", padding: 40 }}>Loading…</p>;
   if (!user) return <p style={{ textAlign: "center", padding: 40 }}>Not authenticated.</p>;
 
+  const sub = user.subscription || {};
+  const fmtDate = (d) => (d ? new Date(d).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "");
+  const canceling = sub.status === "canceling";
+  const giftActive = user.giftSubscription?.active === true;
+  const planBadge = !hasPremium
+    ? "Free"
+    : canceling
+      ? `💎 Premium · ends ${fmtDate(sub.current_period_end)}`
+      : giftActive && !["active", "trialing"].includes(sub.status)
+        ? "🎁 Premium (gift)"
+        : "💎 Premium";
+  const availableCodes = myCodes.filter((c) => c.status === "available").length;
+  const ROLE_LABELS = { parent: "Parent", player: "Player", coach: "Coach", other: "Other" };
+
+  const menuRow = (id, icon, label, hint) => (
+    <button type="button" key={id} className="profile-menu-row" onClick={() => openSection(id)}>
+      <span className="profile-menu-icon" aria-hidden="true">{icon}</span>
+      <span className="profile-menu-label">{label}</span>
+      {hint && <span className="profile-menu-hint">{hint}</span>}
+      <span className="profile-menu-chevron" aria-hidden="true">›</span>
+    </button>
+  );
+
   return (
     <div className="page-wrapper">
-      <h2 className="page-header">Profile</h2>
+      {section ? (
+        <div className="profile-subheader">
+          <button type="button" className="profile-back" onClick={backToMenu}>‹ Profile</button>
+          <h2 className="page-header">{SECTION_TITLES[section]}</h2>
+        </div>
+      ) : (
+        <h2 className="page-header">Profile</h2>
+      )}
 
       {/* Auto-save indicator */}
       {saveStatus && (
@@ -504,8 +568,55 @@ const Profile = ({ setCurrentMatchId, isNative }) => {
         </p>
       )}
 
-      <form onSubmit={handleSubmit} className="profile-form">
+      {message && (
+        <p className={`profile-message${messageType === "error" ? " error" : ""}`}>
+          {message}
+        </p>
+      )}
 
+      {/* ── Menu ── */}
+      {!section && (
+        <>
+          <div className="profile-hero">
+            <div className="profile-hero-name">{profile.displayName || profile.email || "Your profile"}</div>
+            <div className="profile-hero-meta">
+              <span>{ROLE_LABELS[profile.volleyballRole] || "Parent"}</span>
+              <span className={`profile-plan-badge${hasPremium ? " premium" : ""}`}>{planBadge}</span>
+            </div>
+          </div>
+
+          <div className="profile-menu-group">
+            {menuRow("players", "🙋", "My Players", hasPremium ? (claimedPlayers.length ? `${claimedPlayers.length} claimed` : "Claim your player") : "💎 Premium")}
+            {menuRow("subscription", "💎", "Subscription", hasPremium ? (canceling ? `Ends ${fmtDate(sub.current_period_end)}` : "Premium") : "Free")}
+            {menuRow("gifts", "🎁", "Gift Codes", availableCodes ? `${availableCodes} to share` : giftActive ? `Gift until ${fmtDate(user.giftSubscription.endsAt)}` : "Redeem a code")}
+          </div>
+
+          <div className="profile-menu-group">
+            {menuRow("streaming", "🔴", "Live Streaming", hasPremium ? "YouTube & Facebook" : "💎 Premium")}
+            {isPushSupported() && menuRow("notifications", "🔔", "Notifications", pushState || "")}
+          </div>
+
+          <div className="profile-menu-group">
+            {menuRow("teams", "🏐", "Teams", String(profile.teams.length))}
+            {menuRow("account", "👤", "Account & Location", profile.email)}
+          </div>
+
+          <button onClick={handleLogout} className="logout-button">
+            Log Out
+          </button>
+
+          {/* Account deletion — required by App Store guideline 5.1.1(v) */}
+          <div style={{ textAlign: "center", marginTop: 12, marginBottom: 8 }}>
+            <a href="/delete-account" style={{ fontSize: 13, color: "#FF3B30", textDecoration: "none" }}>
+              Delete Account
+            </a>
+          </div>
+        </>
+      )}
+
+      {/* ── Account & Location ── */}
+      {section === "account" && (
+        <form onSubmit={handleSubmit} className="profile-form">
         {/* ── Account ── */}
         <div className="card">
           <p className="card-title">Account</p>
@@ -548,33 +659,6 @@ const Profile = ({ setCurrentMatchId, isNative }) => {
               ))}
             </div>
           </div>
-        </div>
-
-        {/* ── Teams ── */}
-        <div className="card">
-          <p className="card-title">Teams</p>
-
-          <TeamNameBuilder apiUrl={API_URL} token={token} onAddTeam={pushTeam} />
-
-          {profile.teams.length > 0 && (
-            <div className="field" style={{ marginTop: 12 }}>
-              <label>Active Teams</label>
-              <div className="team-input-wrapper">
-                {profile.teams.map((team, index) => (
-                  <span key={`${team}-${index}`} className="team-chip">
-                    {team}
-                    <button
-                      type="button"
-                      onClick={() => removeTeam(team)}
-                      aria-label={`Remove ${team}`}
-                    >
-                      ×
-                    </button>
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
         </div>
 
         {/* ── Location ── */}
@@ -636,323 +720,374 @@ const Profile = ({ setCurrentMatchId, isNative }) => {
           </div>
         </div>
 
-        {message && (
-          <p className={`profile-message${messageType === "error" ? " error" : ""}`}>
-            {message}
-          </p>
-        )}
-
         <button type="submit" className="primary-button" disabled={updating}>
           {updating ? "Saving…" : "Save Profile"}
         </button>
-      </form>
-
-      {/* ── Gift Subscription (active) ── */}
-      {user?.giftSubscription?.active && (
-        <div className="card" style={{ marginTop: 14 }}>
-          <p className="card-title">Gift Subscription</p>
-          <div className="gift-badge">🎁 Gift Active</div>
-          <div className="field">
-            <label>Plan</label>
-            <p style={{ margin: 0, fontSize: 15 }}>{user.giftSubscription.planType}</p>
-          </div>
-          <div className="field">
-            <label>Expires</label>
-            <p style={{ margin: 0, fontSize: 15 }}>
-              {new Date(user.giftSubscription.endsAt).toLocaleDateString()}
-            </p>
-          </div>
-          <div className="field">
-            <label>Gifted By</label>
-            <p style={{ margin: 0, fontSize: 15 }}>{user.giftSubscription.giftedBy}</p>
-          </div>
-        </div>
+        </form>
       )}
 
-      {/* ── My Gift Codes ── */}
-      {(myCodes.length > 0 || codesLoading) && (
-        <div className="card" style={{ marginTop: 14 }}>
-          <p className="card-title">🎁 My Gift Codes</p>
+      {/* ── Teams ── */}
+      {section === "teams" && (
+        <>
+        {/* ── Teams ── */}
+        <div className="card" style={{ marginTop: 0 }}>
+          <p className="card-title">Teams</p>
 
-          {codesLoading && (
-            <p style={{ fontSize: 14, color: "var(--text-muted)" }}>Loading…</p>
-          )}
+          <TeamNameBuilder apiUrl={API_URL} token={token} onAddTeam={pushTeam} />
 
-          {/* Available */}
-          {myCodes.filter(c => c.status === "available").length > 0 && (
-            <div style={{ marginBottom: 16 }}>
-              <p style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", color: "#34C759", letterSpacing: 1, marginBottom: 8 }}>
-                Available
-              </p>
-              {myCodes.filter(c => c.status === "available").map(c => (
-                <div key={c._id} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
-                  <div className="gift-code-display" style={{ flex: 1, minWidth: 180 }}>{c.code}</div>
-                  <button type="button" className="primary-button" style={{ width: "auto", padding: "8px 14px" }}
-                    onClick={() => copyCode(c.code)}>
-                    {copiedCode === c.code ? "Copied!" : "Copy"}
-                  </button>
-                  <button type="button" className="secondary-button" style={{ width: "auto", padding: "8px 14px" }}
-                    onClick={() => markSent(c.code)}>
-                    Mark as Sent
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* Pending Redemption */}
-          {myCodes.filter(c => c.status === "sent").length > 0 && (
-            <div style={{ marginBottom: 16 }}>
-              <p style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", color: "#FF9500", letterSpacing: 1, marginBottom: 8 }}>
-                Pending Redemption
-              </p>
-              {myCodes.filter(c => c.status === "sent").map(c => (
-                <div key={c._id} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
-                  <div className="gift-code-display" style={{ flex: 1, minWidth: 180, opacity: 0.7 }}>{c.code}</div>
-                  <button type="button" className="primary-button" style={{ width: "auto", padding: "8px 14px" }}
-                    onClick={() => copyCode(c.code)}>
-                    {copiedCode === c.code ? "Copied!" : "Copy"}
-                  </button>
-                  <button type="button" className="secondary-button"
-                    style={{ width: "auto", padding: "8px 14px", borderColor: "#FF3B30", color: "#FF3B30" }}
-                    onClick={() => {
-                      if (window.confirm("Pull back this code? It will be retired and a new code will be generated to replace it.")) {
-                        retireCode(c.code);
-                      }
-                    }}>
-                    Pull Back
-                  </button>
-                </div>
-              ))}
-              <p style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>
-                Pull Back retires the sent code and generates a fresh one — prevents two copies of the same code being active.
-              </p>
-            </div>
-          )}
-
-          {/* Redeemed */}
-          {myCodes.filter(c => c.status === "redeemed").length > 0 && (
-            <div>
-              <p style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", color: "var(--text-muted)", letterSpacing: 1, marginBottom: 8 }}>
-                Redeemed
-              </p>
-              {myCodes.filter(c => c.status === "redeemed").map(c => (
-                <div key={c._id} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6, opacity: 0.5 }}>
-                  <div className="gift-code-display" style={{ flex: 1, minWidth: 180, fontSize: 14 }}>{c.code}</div>
-                  <span style={{ fontSize: 12, color: "var(--text-muted)", whiteSpace: "nowrap" }}>
-                    {c.redeemedAt ? new Date(c.redeemedAt).toLocaleDateString() : "Redeemed"}
+          {profile.teams.length > 0 && (
+            <div className="field" style={{ marginTop: 12 }}>
+              <label>Active Teams</label>
+              <div className="team-input-wrapper">
+                {profile.teams.map((team, index) => (
+                  <span key={`${team}-${index}`} className="team-chip">
+                    {team}
+                    <button
+                      type="button"
+                      onClick={() => removeTeam(team)}
+                      aria-label={`Remove ${team}`}
+                    >
+                      ×
+                    </button>
                   </span>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
           )}
         </div>
+
+        </>
       )}
 
-      {/* ── Redeem Gift Code ── */}
-      <div className="card" style={{ marginTop: 14 }}>
-        <p className="card-title">Redeem a Gift Code</p>
-        <div className="field">
-          <label>Gift Code</label>
-          <input
-            className="gift-code-input"
-            type="text"
-            placeholder="LH-GIFT-XXXX-XXXX"
-            value={giftCode}
-            onChange={(e) => setGiftCode(e.target.value)}
-          />
-        </div>
-        <button type="button" className="primary-button" onClick={redeemGift}>
-          Redeem Gift
-        </button>
-      </div>
+      {/* ── Gift Codes ── */}
+      {section === "gifts" && (
+        <>
+          {/* ── Gift Subscription (active) ── */}
+          {user?.giftSubscription?.active && (
+            <div className="card" style={{ marginTop: 14 }}>
+              <p className="card-title">Gift Subscription</p>
+              <div className="gift-badge">🎁 Gift Active</div>
+              <div className="field">
+                <label>Plan</label>
+                <p style={{ margin: 0, fontSize: 15 }}>{user.giftSubscription.planType}</p>
+              </div>
+              <div className="field">
+                <label>Expires</label>
+                <p style={{ margin: 0, fontSize: 15 }}>
+                  {new Date(user.giftSubscription.endsAt).toLocaleDateString()}
+                </p>
+              </div>
+              <div className="field">
+                <label>Gifted By</label>
+                <p style={{ margin: 0, fontSize: 15 }}>{user.giftSubscription.giftedBy}</p>
+              </div>
+            </div>
+          )}
 
-      {/* ── My Players ── */}
-      <div className="card" style={{ marginTop: 14 }}>
-        {!hasPremium ? (
-          <div style={{ textAlign: 'center', padding: '8px 0' }}>
-            <p className="card-title" style={{ margin: '0 0 8px' }}>My Players</p>
-            <p style={{ color: 'var(--text-muted)', fontSize: 14, marginBottom: 14, lineHeight: 1.5 }}>
-              Claim your player and unlock the <strong>VB Expense Tracker</strong> — track every dollar invested in their development alongside their real match stats.
-            </p>
-            <button
-              type="button"
-              className="primary-button"
-              onClick={() => subscriptionRef.current?.scrollIntoView({ behavior: 'smooth' })}
-            >
-              Subscribe to Unlock
+          {/* ── My Gift Codes ── */}
+          {(myCodes.length > 0 || codesLoading) && (
+            <div className="card" style={{ marginTop: 14 }}>
+              <p className="card-title">🎁 My Gift Codes</p>
+
+              {codesLoading && (
+                <p style={{ fontSize: 14, color: "var(--text-muted)" }}>Loading…</p>
+              )}
+
+              {/* Available */}
+              {myCodes.filter(c => c.status === "available").length > 0 && (
+                <div style={{ marginBottom: 16 }}>
+                  <p style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", color: "#34C759", letterSpacing: 1, marginBottom: 8 }}>
+                    Available
+                  </p>
+                  {myCodes.filter(c => c.status === "available").map(c => (
+                    <div key={c._id} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
+                      <div className="gift-code-display" style={{ flex: 1, minWidth: 180 }}>{c.code}</div>
+                      <button type="button" className="primary-button" style={{ width: "auto", padding: "8px 14px" }}
+                        onClick={() => copyCode(c.code)}>
+                        {copiedCode === c.code ? "Copied!" : "Copy"}
+                      </button>
+                      <button type="button" className="secondary-button" style={{ width: "auto", padding: "8px 14px" }}
+                        onClick={() => markSent(c.code)}>
+                        Mark as Sent
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Pending Redemption */}
+              {myCodes.filter(c => c.status === "sent").length > 0 && (
+                <div style={{ marginBottom: 16 }}>
+                  <p style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", color: "#FF9500", letterSpacing: 1, marginBottom: 8 }}>
+                    Pending Redemption
+                  </p>
+                  {myCodes.filter(c => c.status === "sent").map(c => (
+                    <div key={c._id} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
+                      <div className="gift-code-display" style={{ flex: 1, minWidth: 180, opacity: 0.7 }}>{c.code}</div>
+                      <button type="button" className="primary-button" style={{ width: "auto", padding: "8px 14px" }}
+                        onClick={() => copyCode(c.code)}>
+                        {copiedCode === c.code ? "Copied!" : "Copy"}
+                      </button>
+                      <button type="button" className="secondary-button"
+                        style={{ width: "auto", padding: "8px 14px", borderColor: "#FF3B30", color: "#FF3B30" }}
+                        onClick={() => {
+                          if (window.confirm("Pull back this code? It will be retired and a new code will be generated to replace it.")) {
+                            retireCode(c.code);
+                          }
+                        }}>
+                        Pull Back
+                      </button>
+                    </div>
+                  ))}
+                  <p style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>
+                    Pull Back retires the sent code and generates a fresh one — prevents two copies of the same code being active.
+                  </p>
+                </div>
+              )}
+
+              {/* Redeemed */}
+              {myCodes.filter(c => c.status === "redeemed").length > 0 && (
+                <div>
+                  <p style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", color: "var(--text-muted)", letterSpacing: 1, marginBottom: 8 }}>
+                    Redeemed
+                  </p>
+                  {myCodes.filter(c => c.status === "redeemed").map(c => (
+                    <div key={c._id} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6, opacity: 0.5 }}>
+                      <div className="gift-code-display" style={{ flex: 1, minWidth: 180, fontSize: 14 }}>{c.code}</div>
+                      <span style={{ fontSize: 12, color: "var(--text-muted)", whiteSpace: "nowrap" }}>
+                        {c.redeemedAt ? new Date(c.redeemedAt).toLocaleDateString() : "Redeemed"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ── Redeem Gift Code ── */}
+          <div className="card" style={{ marginTop: 14 }}>
+            <p className="card-title">Redeem a Gift Code</p>
+            <div className="field">
+              <label>Gift Code</label>
+              <input
+                className="gift-code-input"
+                type="text"
+                placeholder="LH-GIFT-XXXX-XXXX"
+                value={giftCode}
+                onChange={(e) => setGiftCode(e.target.value)}
+              />
+            </div>
+            <button type="button" className="primary-button" onClick={redeemGift}>
+              Redeem Gift
             </button>
           </div>
-        ) : (
-          <>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-              <p className="card-title" style={{ margin: 0 }}>My Players</p>
-              <button
-                type="button"
-                className="primary-button"
-                style={{ width: 'auto', padding: '6px 12px', fontSize: 13 }}
-                onClick={() => {
-                  if (!showClaimPanel) loadTeamsAndPlayers();
-                  setShowClaimPanel(v => !v);
-                }}
-              >
-                {showClaimPanel ? 'Done' : '+ Claim Player'}
-              </button>
-            </div>
 
-            {claimedPlayers.length === 0 && !showClaimPanel && (
-              <p style={{ color: 'var(--text-muted)', fontSize: 14, margin: 0 }}>
-                Claim your player(s) to track your investment and see their stats in your VB Expense Tracker.
-              </p>
-            )}
+        </>
+      )}
 
-            {claimedPlayers.map(p => (
-              <div key={p._id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', borderBottom: '1px solid var(--border,#e5e7eb)' }}>
-                <div style={{ width: 36, height: 36, borderRadius: '50%', background: '#3b82f622', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, color: '#3b82f6', fontSize: 14, flexShrink: 0 }}>
-                  {p.number || p.name?.[0] || '?'}
-                </div>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontWeight: 600, fontSize: 14 }}>{p.name}</div>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{p.team}{p.linkedCount > 1 ? ` · + ${p.linkedCount - 1} Linked` : ''}</div>
-                </div>
+      {/* ── My Players ── */}
+      {section === "players" && (
+        <>
+          {justClaimed && <PushPrompt kind="matchSummaries" style={{ marginTop: 14 }} />}
+          {/* ── My Players ── */}
+          <div className="card" style={{ marginTop: 14 }}>
+            {!hasPremium ? (
+              <div style={{ textAlign: 'center', padding: '8px 0' }}>
+                <p className="card-title" style={{ margin: '0 0 8px' }}>My Players</p>
+                <p style={{ color: 'var(--text-muted)', fontSize: 14, marginBottom: 14, lineHeight: 1.5 }}>
+                  Claim your player and unlock the <strong>VB Expense Tracker</strong> — track every dollar invested in their development alongside their real match stats.
+                </p>
                 <button
                   type="button"
-                  onClick={() => unclaimPlayer(p._id)}
-                  disabled={loadingClaim}
-                  style={{ background: 'none', border: 'none', color: '#ef4444', fontSize: 12, cursor: 'pointer', padding: '4px 8px' }}
+                  className="primary-button"
+                  onClick={() => openSection('subscription')}
                 >
-                  Remove
+                  Subscribe to Unlock
                 </button>
               </div>
-            ))}
+            ) : (
+              <>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                  <p className="card-title" style={{ margin: 0 }}>My Players</p>
+                  <button
+                    type="button"
+                    className="primary-button"
+                    style={{ width: 'auto', padding: '6px 12px', fontSize: 13 }}
+                    onClick={() => {
+                      if (!showClaimPanel) loadTeamsAndPlayers();
+                      setShowClaimPanel(v => !v);
+                    }}
+                  >
+                    {showClaimPanel ? 'Done' : '+ Claim Player'}
+                  </button>
+                </div>
 
-            {claimedPlayers.length > 0 && (
-              <label
-                style={{
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: 10,
-                  marginTop: 14,
-                  padding: '11px 14px',
-                  background: 'var(--blue-light, #eff6ff)',
-                  border: '1.5px solid var(--blue-ring, #bfdbfe)',
-                  borderRadius: 10,
-                  cursor: savingSummaries ? 'wait' : 'pointer',
-                }}
-              >
-                <input
-                  type="checkbox"
-                  checked={matchSummariesOn}
-                  onChange={toggleMatchSummaries}
-                  disabled={savingSummaries}
-                  style={{ marginTop: 3, width: 18, height: 18, flexShrink: 0 }}
-                />
-                <span>
-                  <span style={{ display: 'block', fontWeight: 600, fontSize: 14 }}>
-                    📧 Email me match summaries
-                  </span>
-                  <span style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
-                    When a match your player is in ends, get their stats, who won, and the set scores.
-                  </span>
-                </span>
-              </label>
-            )}
-
-            {claimedPlayers.length > 0 && (
-              <a
-                href="/recruiting"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  marginTop: 14,
-                  padding: '11px 14px',
-                  background: 'linear-gradient(135deg, rgba(52,199,89,0.12) 0%, rgba(52,199,89,0.06) 100%)',
-                  border: '1.5px solid rgba(52,199,89,0.35)',
-                  borderRadius: 10,
-                  textDecoration: 'none',
-                  color: '#1C7A38',
-                  fontSize: 14,
-                  fontWeight: 600,
-                }}
-              >
-                <span>🏐 Recruiting Card</span>
-                <span style={{ fontSize: 16, opacity: 0.7 }}>›</span>
-              </a>
-            )}
-
-            {showClaimPanel && (
-              <div style={{ marginTop: 12 }}>
-                <p style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 10 }}>Players on your teams</p>
-                {availableTeams.length === 0 && (
-                  <p style={{ color: 'var(--text-muted)', fontSize: 13 }}>No teams found. Add teams to your profile above.</p>
+                {claimedPlayers.length === 0 && !showClaimPanel && (
+                  <p style={{ color: 'var(--text-muted)', fontSize: 14, margin: 0 }}>
+                    Claim your player(s) to track your investment and see their stats in your VB Expense Tracker.
+                  </p>
                 )}
-                {availableTeams.map(team => (
-                  <div key={team.name} style={{ marginBottom: 14 }}>
-                    <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 6 }}>{team.name}</div>
-                    {team.players.length === 0 && (
-                      <p style={{ color: 'var(--text-muted)', fontSize: 13, margin: 0 }}>No players on this team.</p>
+
+                {claimedPlayers.map(p => (
+                  <div key={p._id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', borderBottom: '1px solid var(--border,#e5e7eb)' }}>
+                    <div style={{ width: 36, height: 36, borderRadius: '50%', background: '#3b82f622', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, color: '#3b82f6', fontSize: 14, flexShrink: 0 }}>
+                      {p.number || p.name?.[0] || '?'}
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 600, fontSize: 14 }}>{p.name}</div>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{p.team}{p.linkedCount > 1 ? ` · + ${p.linkedCount - 1} Linked` : ''}</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => unclaimPlayer(p._id)}
+                      disabled={loadingClaim}
+                      style={{ background: 'none', border: 'none', color: '#ef4444', fontSize: 12, cursor: 'pointer', padding: '4px 8px' }}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+
+                {claimedPlayers.length > 0 && (
+                  <label
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: 10,
+                      marginTop: 14,
+                      padding: '11px 14px',
+                      background: 'var(--blue-light, #eff6ff)',
+                      border: '1.5px solid var(--blue-ring, #bfdbfe)',
+                      borderRadius: 10,
+                      cursor: savingSummaries ? 'wait' : 'pointer',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={matchSummariesOn}
+                      onChange={toggleMatchSummaries}
+                      disabled={savingSummaries}
+                      style={{ marginTop: 3, width: 18, height: 18, flexShrink: 0 }}
+                    />
+                    <span>
+                      <span style={{ display: 'block', fontWeight: 600, fontSize: 14 }}>
+                        📧 Email me match summaries
+                      </span>
+                      <span style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                        When a match your player is in ends, get their stats, who won, and the set scores.
+                      </span>
+                    </span>
+                  </label>
+                )}
+
+                {claimedPlayers.length > 0 && (
+                  <a
+                    href="/recruiting"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      marginTop: 14,
+                      padding: '11px 14px',
+                      background: 'linear-gradient(135deg, rgba(52,199,89,0.12) 0%, rgba(52,199,89,0.06) 100%)',
+                      border: '1.5px solid rgba(52,199,89,0.35)',
+                      borderRadius: 10,
+                      textDecoration: 'none',
+                      color: '#1C7A38',
+                      fontSize: 14,
+                      fontWeight: 600,
+                    }}
+                  >
+                    <span>🏐 Recruiting Card</span>
+                    <span style={{ fontSize: 16, opacity: 0.7 }}>›</span>
+                  </a>
+                )}
+
+                {showClaimPanel && (
+                  <div style={{ marginTop: 12 }}>
+                    <p style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 10 }}>Players on your teams</p>
+                    {availableTeams.length === 0 && (
+                      <p style={{ color: 'var(--text-muted)', fontSize: 13 }}>No teams yet. Add them in Profile › Teams.</p>
                     )}
-                    {team.players.map(pl => (
-                      <div key={pl._id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 0', borderBottom: '1px solid var(--border,#e5e7eb)' }}>
-                        <div style={{ width: 30, height: 30, borderRadius: '50%', background: pl.claimed ? '#10b98122' : '#6b728018', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, color: pl.claimed ? '#10b981' : '#6b7280', fontSize: 13, flexShrink: 0 }}>
-                          {pl.number || pl.name?.[0] || '?'}
-                        </div>
-                        <span style={{ flex: 1, fontSize: 14 }}>{pl.name}</span>
-                        {pl.claimed
-                          ? <span style={{ fontSize: 12, color: '#10b981', fontWeight: 600 }}>✓ Claimed</span>
-                          : (
-                            <button
-                              type="button"
-                              className="primary-button"
-                              style={{ width: 'auto', padding: '4px 10px', fontSize: 12 }}
-                              onClick={() => claimPlayer(pl._id)}
-                              disabled={loadingClaim}
-                            >
-                              Claim
-                            </button>
-                          )
-                        }
+                    {availableTeams.map(team => (
+                      <div key={team.name} style={{ marginBottom: 14 }}>
+                        <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 6 }}>{team.name}</div>
+                        {team.players.length === 0 && (
+                          <p style={{ color: 'var(--text-muted)', fontSize: 13, margin: 0 }}>No players on this team.</p>
+                        )}
+                        {team.players.map(pl => (
+                          <div key={pl._id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 0', borderBottom: '1px solid var(--border,#e5e7eb)' }}>
+                            <div style={{ width: 30, height: 30, borderRadius: '50%', background: pl.claimed ? '#10b98122' : '#6b728018', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, color: pl.claimed ? '#10b981' : '#6b7280', fontSize: 13, flexShrink: 0 }}>
+                              {pl.number || pl.name?.[0] || '?'}
+                            </div>
+                            <span style={{ flex: 1, fontSize: 14 }}>{pl.name}</span>
+                            {pl.claimed
+                              ? <span style={{ fontSize: 12, color: '#10b981', fontWeight: 600 }}>✓ Claimed</span>
+                              : (
+                                <button
+                                  type="button"
+                                  className="primary-button"
+                                  style={{ width: 'auto', padding: '4px 10px', fontSize: 12 }}
+                                  onClick={() => claimPlayer(pl._id)}
+                                  disabled={loadingClaim}
+                                >
+                                  Claim
+                                </button>
+                              )
+                            }
+                          </div>
+                        ))}
                       </div>
                     ))}
                   </div>
-                ))}
-              </div>
+                )}
+              </>
             )}
-          </>
-        )}
-      </div>
+          </div>
 
-      {/* ── Live streaming keys (Premium) ── */}
-      <StreamKeySettings />
+        </>
+      )}
 
-      {/* ── Notifications (native apps only) ── */}
-      <PushNotificationSettings />
+      {/* ── Live Streaming (Premium) ── */}
+      {section === "streaming" && (
+        hasPremium ? <StreamKeySettings /> : (
+          <div className="card" style={{ marginTop: 14, textAlign: "center" }}>
+            <p style={{ color: "var(--text-muted)", fontSize: 14, margin: "0 0 14px", lineHeight: 1.5 }}>
+              Stream your matches to YouTube or Facebook with the live score on screen. Live streaming is part of Premium.
+            </p>
+            <button type="button" className="primary-button" onClick={() => openSection("subscription")}>
+              See Premium
+            </button>
+          </div>
+        )
+      )}
+
+      {/* ── Notifications (apps only) ── */}
+      {section === "notifications" && (
+        isPushSupported() ? <PushNotificationSettings /> : (
+          <div className="card" style={{ marginTop: 14 }}>
+            <p style={{ color: "var(--text-muted)", fontSize: 14, margin: 0, lineHeight: 1.5 }}>
+              Notifications are in the Loggerhead app for iPhone and Android. Turn them on there in Profile › Notifications.
+            </p>
+          </div>
+        )
+      )}
 
       {/* ── Subscription ── */}
-      <div className="card" style={{ marginTop: 14 }} ref={subscriptionRef}>
-        {hasGiftSubscription && (
-          <div className="gift-badge" style={{ marginBottom: 14 }}>
-            🎁 Gift Subscription Active
+      {section === "subscription" && (
+        <>
+          {/* ── Subscription ── */}
+          <div className="card" style={{ marginTop: 14 }}>
+            {hasGiftSubscription && (
+              <div className="gift-badge" style={{ marginBottom: 14 }}>
+                🎁 Gift Subscription Active
+              </div>
+            )}
+            <SubscriptionButtons isNative={isNative} />
           </div>
-        )}
-        <SubscriptionButtons isNative={isNative} />
-      </div>
 
-      {/* Logout at the bottom */}
-      <button onClick={handleLogout} className="logout-button">
-        Log Out
-      </button>
-
-      {/* Account deletion — required by App Store guideline 5.1.1(v) */}
-      <div style={{ textAlign: 'center', marginTop: 12, marginBottom: 8 }}>
-        <a
-          href="/delete-account"
-          style={{ fontSize: 13, color: '#FF3B30', textDecoration: 'none' }}
-        >
-          Delete Account
-        </a>
-      </div>
+        </>
+      )}
 
       {/* ── Change Password Modal ── */}
       {showPasswordModal && (

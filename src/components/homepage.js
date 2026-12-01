@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from './AuthContext';
+import PushPrompt from './PushPrompt';
 
 const HomePage = ({ matchSettings, isMobile }) => {
   const navigate = useNavigate();
@@ -385,12 +386,35 @@ const HomePage = ({ matchSettings, isMobile }) => {
       </div>
 
       {user && (
-        <div style={styles.welcomeCard}>
-          <p style={styles.welcomeText}>
-            👋 Welcome back, <strong>{user.displayName}</strong>! Choose a feature below to get started.
-          </p>
-        </div>
+        (user.teams || []).length === 0 ? (
+          // New account (or no teams yet): point to the one setup step before logging.
+          <div style={{ ...styles.welcomeCard, border: '2px solid #2563EB' }}>
+            <p style={{ ...styles.welcomeText, fontSize: isMobile ? '15px' : '16px', fontWeight: 800, color: '#0B1220', marginBottom: 6 }}>
+              👋 Welcome{user.displayName ? `, ${user.displayName}` : ''}! Start here:
+            </p>
+            <ol style={{ ...styles.welcomeText, margin: '0 0 12px', paddingLeft: 20 }}>
+              <li><strong>Add your team</strong> in Profile › Teams. Many teams are already in Loggerhead, so just search for yours.</li>
+              <li>Come back here and pick a logging mode to stat your first match.</li>
+            </ol>
+            <button
+              type="button"
+              onClick={() => navigate('/profile?section=teams')}
+              style={{ background: '#2563EB', color: '#fff', border: 'none', borderRadius: 10, padding: '10px 18px', fontWeight: 800, fontSize: 15, cursor: 'pointer' }}
+            >
+              Add your team →
+            </button>
+          </div>
+        ) : (
+          <div style={styles.welcomeCard}>
+            <p style={styles.welcomeText}>
+              👋 Welcome back{user.displayName ? <>, <strong>{user.displayName}</strong></> : ''}! Choose a feature below to get started.
+            </p>
+          </div>
+        )
       )}
+
+      {/* From the second day of use: ask once in a while to turn on notifications (apps only) */}
+      {user && <PushPrompt kind="home" />}
 
       <div style={styles.pricingBanner}>
         <div style={styles.pricingTitle}>🎉 Free Matches Every Day!</div>

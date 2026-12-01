@@ -3,6 +3,7 @@ import { useAuth } from './AuthContext';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import axios from 'axios';
 import "./login.css";
+import SaleBanner from "./SaleBanner";
 
 const getApiUrl = () => {
   const h = window.location.hostname;
@@ -80,6 +81,7 @@ const Login = () => {
 
   return (
     <div className="login-page">  
+      <SaleBanner />
       <div className="login-container">
         <div className="login-box">
           <img
