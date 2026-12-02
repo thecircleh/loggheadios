@@ -13,6 +13,8 @@ import {
 } from "recharts";
 import dayjs from "dayjs";
 import StreamQualityPanel from "./StreamQualityPanel";
+import SubscribeSurveyResults from "./SubscribeSurveyResults";
+import NpsResults from "./NpsResults";
 import relativeTime from "dayjs/plugin/relativeTime";
 
 dayjs.extend(relativeTime);
@@ -1243,6 +1245,10 @@ const handleSendEmails = async () => {
       </div>
 
       <StreamQualityPanel apiUrl={API_URL} token={token} />
+
+      <NpsResults apiUrl={API_URL} token={token} />
+
+      <SubscribeSurveyResults apiUrl={API_URL} token={token} />
 
       {/* Data Loading Section */}
       <div

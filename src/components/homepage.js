@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from './AuthContext';
 import PushPrompt from './PushPrompt';
+import SubscribeSurvey from './SubscribeSurvey';
 
 const HomePage = ({ matchSettings, isMobile }) => {
   const navigate = useNavigate();
@@ -415,6 +416,9 @@ const HomePage = ({ matchSettings, isMobile }) => {
 
       {/* From the second day of use: ask once in a while to turn on notifications (apps only) */}
       {user && <PushPrompt kind="home" />}
+
+      {/* Paying subscribers, a few weeks in: one question on why they subscribed */}
+      {user && <SubscribeSurvey />}
 
       <div style={styles.pricingBanner}>
         <div style={styles.pricingTitle}>🎉 Free Matches Every Day!</div>

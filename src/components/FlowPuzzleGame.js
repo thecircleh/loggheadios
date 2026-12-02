@@ -407,7 +407,7 @@ export default function FlowPuzzleGame({ isMobile = false, isNative = false }) {
     };
     setProgress(newProg);
     saveProg(newProg);
-    noteHappyMoment();
+    noteHappyMoment('game_done');
     // Local copy is kept either way; the next sync uploads it if this fails.
     if (token) {
       recordLevelResult(GAME_ID, token, currentLevel, { time: elapsed })

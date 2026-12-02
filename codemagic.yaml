@@ -23,7 +23,7 @@ workflows:
         XCODE_SCHEME: "App"
         BUNDLE_ID: "com.loggerheadstat.app"
         REACT_APP_API_URL: "https://api.loggerhead.app"
-        APP_VERSION: "4.8.1"
+        APP_VERSION: "4.8.2"
       node: v22.0.0
       # Pinned: "latest" moved to Xcode 27.2 and 4.8.0 wouldn't launch. 26.6 built 4.7.x fine.
       # HaishinKit (live streaming) needs Xcode 26+. Change only after testing a build on a device.
@@ -304,7 +304,7 @@ workflows:
       vars:
         PACKAGE_NAME: "com.loggerheadstat.app"
         REACT_APP_API_URL: "https://api.loggerhead.app"
-        APP_VERSION: "4.8.1"
+        APP_VERSION: "4.8.2"
       node: v22.0.0
       java: 21
 

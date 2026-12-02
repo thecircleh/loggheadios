@@ -4,6 +4,7 @@ import { useAuth } from './AuthContext';
 import { getApiUrl } from '../utils/getApiUrl';
 import { useCameraScoreFeed, savedCameraCode, createCameraLink, cameraLinkStatus } from '../utils/cameraLink';
 import CameraConnectSheet from './CameraConnectSheet';
+import { noteHappyMoment } from '../utils/appReview';
 import { styles as shared } from './clipStitcherShared';
 
 // Score Only (Log › Score Only Mode): just the score, sets and serve, with big buttons, to feed
@@ -146,6 +147,7 @@ export default function ScoreOnlyPage() {
     const setScores = [...game.setScores, { setNumber: game.set, ourScore: game.us, opponentScore: game.them }];
     if (isMatchOver(cfg, ourSets, oppSets)) {
       change({ ...game, ourSets, oppSets, setScores, done: true });
+      noteHappyMoment('match_final');
       return;
     }
     // Serve alternates each set: the team that received first this set serves first next set.
@@ -161,6 +163,7 @@ export default function ScoreOnlyPage() {
   const finishNow = () => {
     if (!window.confirm('Finish the match now with the sets played so far?')) return;
     change({ ...game, done: true });
+    noteHappyMoment('match_final');
   };
 
   const newMatch = () => {

@@ -47,7 +47,7 @@ export function useGameProgress(gameId, storeKey, { onSettings } = {}) {
       saveLocalProgress(storeKey, next);
       return next;
     });
-    noteHappyMoment();
+    noteHappyMoment('game_done');
     // Local copy is kept either way; the next sync uploads it if this fails.
     if (token) {
       recordLevelResult(gameId, token, level, { time, score })

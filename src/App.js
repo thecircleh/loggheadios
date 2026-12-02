@@ -79,6 +79,7 @@ import BallCartGame from "./components/BallCartGame";
 import { initPush } from "./utils/pushNotifications";
 import { startClarity, identifyClarityUser } from "./utils/clarity";
 import { noteAppOpened, noteHappyMoment } from "./utils/appReview";
+import NpsPrompt from "./components/NpsPrompt";
 import BrainBreakHub, { SubscriberGame } from "./components/BrainBreakHub";
 import ClipStitcherPage from "./components/ClipStitcherPage";
 import GameCameraPage from "./components/GameCameraPage";
@@ -98,7 +99,7 @@ const getApiUrl = () => {
 
 const API_URL = getApiUrl(); 
 // Shown next to the logo; keep in step with APP_VERSION in codemagic.yaml.
-const APP_VERSION = "4.8.1";
+const APP_VERSION = "4.8.2";
 const AUTO_SAVE_DELAY = 5000;
 const PERIODIC_SAVE_INTERVAL = 300000;
 
@@ -2170,7 +2171,7 @@ const isMatchOwner = useCallback(() => {
             withCredentials: true,
           });
           console.log("✅ Completed Match marked as Final in database");
-          noteHappyMoment();
+          noteHappyMoment("match_final");
 		  console.log("✅ Final creditedPlayersThisSet persisted to database"); 
           setCurrentMatchId(null); 
         } catch (err) {
@@ -3089,7 +3090,7 @@ console.log("CALLING end-match");
           withCredentials: true
         }
       );
-      noteHappyMoment();
+      noteHappyMoment("match_final");
       console.log("✅ Match table updated with Final status");
       skipStatusOverrideRef.current = true; // ⚠️ PREVENT AUTO-SAVE FROM OVERWRITING
     } catch (statusError) {
@@ -3177,7 +3178,7 @@ const ensureMatchIsFinalAndNavigate = useCallback(async (finalSetsWon) => {
         withCredentials: true,
       }
     );
-    noteHappyMoment();
+    noteHappyMoment("match_final");
 
     console.log("✅ Match status set to Final in database");
 
@@ -5829,6 +5830,8 @@ if (location.pathname === "/match-tracking") {
           </Routes>
         <BottomTabBar isNative={isNativeApp} isMobile={isMobile} offlinePending={offlinePending} isOnline={isOnline} />
         {isNativeApp && <PushBanner />}
+        {/* NPS question at random key moments (after a match, a stream, a game), all users */}
+        <NpsPrompt />
         {/* Score Only shows its own camera sheet for its own match */}
         {isNativeApp && location.pathname !== "/score" && (
           <CameraConnectSheet

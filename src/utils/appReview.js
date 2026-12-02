@@ -1,6 +1,8 @@
 // Ask for an App Store / Play Store rating after good moments (a finished match, a won
 // Brain Break level). Uses the OS's own rating sheet, which the OS also rate-limits
 // (iOS shows it at most 3 times a year). Native apps only.
+import { npsMoment } from './nps';
+
 const KEY = 'lh_review_state';
 const MIN_MOMENTS = 3;                    // good moments before the first ask
 const MIN_DAYS_INSTALLED = 3;             // don't ask brand-new users
@@ -18,9 +20,11 @@ export function noteAppOpened() {
   if (!s.firstSeen) { s.firstSeen = Date.now(); save(s); }
 }
 
-// Call after something went well. Shows the rating sheet when the user is ready for it.
-export async function noteHappyMoment() {
-  if (!window.Capacitor?.isNativePlatform?.()) return;
+// Call after something went well. Shows the rating sheet when the user is ready for it;
+// otherwise it's a chance for the NPS question (utils/nps.js), so the two never stack up.
+// `moment` names what just happened: match_final, game_done, stream_end, …
+export async function noteHappyMoment(moment = 'other') {
+  if (!window.Capacitor?.isNativePlatform?.()) { npsMoment(moment); return; }
   const s = load();
   const now = Date.now();
   s.firstSeen = s.firstSeen || now;
@@ -33,7 +37,7 @@ export async function noteHappyMoment() {
     s.moments = 0;
   }
   save(s);
-  if (!ready) return;
+  if (!ready) { npsMoment(moment); return; }
   try {
     const { InAppReview } = await import('@capacitor-community/in-app-review');
     await InAppReview.requestReview();

@@ -10,6 +10,7 @@ import { REEL_HANDOFF_KEY } from './HighlightReel';
 import { QUALITIES, checkConnection, deviceWarnings } from '../utils/streamCheck';
 import { trackFeature, trackFeatureLength } from '../utils/featureUsage';
 import { createStreamLog } from '../utils/streamQuality';
+import { noteHappyMoment } from '../utils/appReview';
 import {
   SERVICE_LABEL, YT_PRIVACY, broadcastStatus, connectYouTube, createBroadcast, endBroadcast, setFacebookPage, shareLink,
   youtubeStatus,
@@ -134,6 +135,7 @@ export default function GameCameraPage() {
   const linkRef = useRef(null);
   const scoreRef = useRef(null);
   const recordingRef = useRef(false);
+  const filmedRef = useRef(false); // recorded something while the camera was open (for the NPS moment)
   const markersRef = useRef([]);
 
   // ── Score from the logging phone ──────────────────────────────────────────
@@ -279,6 +281,7 @@ export default function GameCameraPage() {
           markersRef.current = [];
           setRecordings((prev) => [...prev, rec]);
           trackFeature(token, 'film', { durationMs: e.durationMs || 0 });
+          filmedRef.current = true;
           if (e.message) setMsg(e.message);
           if (rec.matchId) {
             axios.post(`${API_URL}/api/camera/recordings`, {
@@ -302,6 +305,9 @@ export default function GameCameraPage() {
           saveStream(row);
           streamUsageRef.current = null;
         }
+        // Back from filming or streaming: a good moment for a rating or the NPS question.
+        if (row || filmedRef.current) noteHappyMoment('stream_end');
+        filmedRef.current = false;
       }));
       // Admin usage + quality log: one row per stream (including ones that never connected),
       // saved on every change, every minute and when it ends.
