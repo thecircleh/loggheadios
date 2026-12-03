@@ -85,7 +85,7 @@ import ClipStitcherPage from "./components/ClipStitcherPage";
 import GameCameraPage from "./components/GameCameraPage";
 import CameraConnectSheet from "./components/CameraConnectSheet";
 import ScoreOnlyPage from "./components/ScoreOnlyPage";
-import { useCameraScoreFeed } from "./utils/cameraLink";
+import { useCameraScoreFeed, playerName as cameraPlayerName } from "./utils/cameraLink";
 
 
 // Constants
@@ -99,7 +99,7 @@ const getApiUrl = () => {
 
 const API_URL = getApiUrl(); 
 // Shown next to the logo; keep in step with APP_VERSION in codemagic.yaml.
-const APP_VERSION = "4.8.2";
+const APP_VERSION = "4.8.3";
 const AUTO_SAVE_DELAY = 5000;
 const PERIODIC_SAVE_INTERVAL = 300000;
 
@@ -2631,6 +2631,21 @@ const saveScoreImmediately = useCallback(async (newOurScore, newOpponentScore, r
   }
 }, [currentMatchId, token]);
 
+// Our server, for the stream scoreboard ("Serving: #12 Ava"): Classic and Stat Book only, while
+// we serve. Indoor: the player in position 1 (expressPosition "1", else the position-1 slot);
+// beach: slot 0. Empty when unknown, and the scoreboard then shows just the serve dot.
+const cameraServerName = (() => {
+  if (location.pathname !== "/classic" && location.pathname !== "/stat-book") return "";
+  if (currentServeSide !== "our" || !Array.isArray(courtPlayers)) return "";
+  const beach = matchSettings?.beachMode === true || courtPlayers.length === 2;
+  const p = beach
+    ? courtPlayers[0]
+    : courtPlayers.find((pl) => String(pl?.expressPosition ?? "") === "1") || courtPlayers[5];
+  const name = typeof p?.name === "string" ? p.name.trim() : "";
+  if (!name || name === "?") return "";
+  return cameraPlayerName({ name, number: p.number }).slice(0, 40);
+})();
+
 // Film a Match: while this match has a camera code, send every score change to the
 // filming phone (works in every logging mode; see utils/cameraLink.js).
 useCameraScoreFeed({
@@ -2642,6 +2657,7 @@ useCameraScoreFeed({
   ourSets: Number(ourSetsWon) || 0,
   oppSets: Number(opponentSetsWon) || 0,
   serving: location.pathname === "/match-tracking" ? null : (currentServeSide === "our" ? "our" : "their"),
+  server: cameraServerName,
   teamName: matchSettings?.teamName || "",
   opponentName: matchSettings?.opponentName || "",
   collaborative: !!collaborativeMode,

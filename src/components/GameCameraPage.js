@@ -53,6 +53,9 @@ const LIVE_TEXT = {
   ended: 'Stream ended',
 };
 
+// Team names are saved with the season year ("Lakers 15 Elite (2026)"); the scoreboard leaves it off.
+const scoreboardName = (name) => String(name || '').replace(/\s*\(\d{4}\)\s*$/, '').trim();
+
 // "🏐 Lakers 18 – 16 Waves": the ball marks the serving team.
 const scoreLine = (teams, score) =>
   `${score.serving === 'our' ? `${SERVE} ` : ''}${teams[0]} ${score.us} – ${score.them} ${teams[1]}${score.serving === 'their' ? ` ${SERVE}` : ''}`;
@@ -352,13 +355,24 @@ export default function GameCameraPage() {
   // Keep the scoreboard on the camera screen current.
   useEffect(() => {
     if (!cameraOpen) return;
-    const teams = link ? [link.teamName || score?.teamName || 'Us', link.opponentName || score?.opponentName || 'Them'] : null;
+    const teams = link
+      ? [scoreboardName(link.teamName || score?.teamName) || 'Us', scoreboardName(link.opponentName || score?.opponentName) || 'Them']
+      : null;
+    // title/subtitle: the scoreboard on the camera screen. home…server: the full-width bar drawn
+    // into a live stream (one team each side, score in the middle, our server under our name).
     GameCamera.setScoreboard(link ? {
       title: score ? scoreLine(teams, score) : `${teams[0]} vs ${teams[1]}`,
       subtitle: score ? `Set ${score.set} · Sets ${score.ourSets}–${score.oppSets}` : '',
       status: connected ? '● Live score' : '○ Live score paused, reconnecting…',
       connected,
-    } : { title: '', subtitle: '', status: '' }).catch(() => {});
+      home: teams[0],
+      away: teams[1],
+      homeScore: score ? String(score.us ?? 0) : '',
+      awayScore: score ? String(score.them ?? 0) : '',
+      info: score ? `Set ${score.set} · Sets ${score.ourSets}–${score.oppSets}` : '',
+      serving: score?.serving === 'our' ? 'home' : score?.serving === 'their' ? 'away' : '',
+      server: score?.serving === 'our' && score?.server ? `Serving: ${score.server}` : '',
+    } : { title: '', subtitle: '', status: '', home: '', away: '', homeScore: '', awayScore: '', info: '', serving: '', server: '' }).catch(() => {});
   }, [cameraOpen, link, score, connected]);
 
   // While live through Connect YouTube / Facebook: notice if the broadcast is ended over there.

@@ -207,9 +207,18 @@ final class LiveSession implements ConnectChecker {
         stream.startPreview(view, true);
     }
 
-    /** Shows the scoreboard in the video: centered at the top, half the width. */
-    void setOverlay(Bitmap bitmap) {
+    /**
+     * Shows the scoreboard in the video. fullWidth: the bar from ScoreOverlay.renderBar, across
+     * the whole top edge; otherwise the older card, centered at the top, half the width.
+     */
+    void setOverlay(Bitmap bitmap, boolean fullWidth) {
         overlay.setImage(bitmap);
+        if (fullWidth) {
+            float heightPercent = 100f * ScoreOverlay.BAR_HEIGHT / ScoreOverlay.BAR_WIDTH * 16f / 9f;
+            overlay.setScale(100f, heightPercent);
+            overlay.setPosition(0f, 0f);
+            return;
+        }
         float widthPercent = 50f;
         float heightPercent = widthPercent * ScoreOverlay.HEIGHT / ScoreOverlay.WIDTH * 16f / 9f;
         overlay.setScale(widthPercent, heightPercent);

@@ -48,6 +48,7 @@ public class GameCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureFileOutputR
     private var sbTitle = ""
     private var sbSubtitle = ""
     private var sbPlay = ""
+    private var sbBar = ScoreBar()
     private var playClear: DispatchWorkItem?
 
     // MARK: - Open / close
@@ -238,10 +239,13 @@ public class GameCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureFileOutputR
     }
 
     private func refreshLiveOverlay() {
-        let title = sbTitle, subtitle = sbSubtitle, play = sbPlay
+        let title = sbTitle, subtitle = sbSubtitle, play = sbPlay, bar = sbBar
         guard let engine = live else { return }
         Task { @MainActor in
-            engine.setScore(ScoreArt.score(title: title, subtitle: subtitle, play: play))
+            // The full-width bar when the team names are known; the old centered card otherwise.
+            engine.setScore(bar.isEmpty && !title.isEmpty
+                ? ScoreArt.score(title: title, subtitle: subtitle, play: play)
+                : ScoreArt.bar(bar, play: play))
         }
     }
 
@@ -465,9 +469,15 @@ public class GameCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureFileOutputR
         let subtitle = call.getString("subtitle")
         let status = call.getString("status")
         let connected = call.getBool("connected")
+        let barFields: [(WritableKeyPath<ScoreBar, String>, String)] = [
+            (\.home, "home"), (\.away, "away"), (\.homeScore, "homeScore"), (\.awayScore, "awayScore"),
+            (\.info, "info"), (\.serving, "serving"), (\.server, "server")
+        ]
+        let barValues = barFields.map { ($0.0, call.getString($0.1)) }
         DispatchQueue.main.async {
             if let title = title { self.sbTitle = title }
             if let subtitle = subtitle { self.sbSubtitle = subtitle }
+            for (path, value) in barValues { if let value = value { self.sbBar[keyPath: path] = value } }
             if self.live != nil { self.refreshLiveOverlay() }
             self.cameraView?.setScoreboard(title: title, subtitle: subtitle, status: status, connected: connected)
             call.resolve()

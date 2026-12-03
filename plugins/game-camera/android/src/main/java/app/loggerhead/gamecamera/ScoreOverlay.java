@@ -64,6 +64,113 @@ final class ScoreOverlay {
         return bitmap;
     }
 
+    static final int BAR_WIDTH = 1920;
+    static final int BAR_HEIGHT = 240; // the bar is 136 tall; the play banner goes under it
+    private static final int BAR_H = 136;
+
+    /**
+     * Full-width bar across the top of the frame: our team on the left (our server under it), the
+     * score and set in the middle, the opponent on the right, a yellow dot by the serving team.
+     * The play banner sits just under the bar for a few seconds. Same look as the iPhone.
+     * serving: "home", "away" or "".
+     */
+    static Bitmap renderBar(String home, String away, String homeScore, String awayScore,
+                            String info, String serving, String server, String play) {
+        Bitmap bitmap = Bitmap.createBitmap(BAR_WIDTH, BAR_HEIGHT, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        final float W = BAR_WIDTH;
+        boolean hasBar = !isEmpty(home) || !isEmpty(away);
+        int yellow = Color.rgb(250, 204, 21);
+        Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        if (hasBar) {
+            fill.setColor(Color.argb(214, 5, 8, 12));
+            canvas.drawRect(0, 0, W, BAR_H, fill);
+
+            // Middle: score, and the set line under it.
+            String scoreText = (isEmpty(homeScore) ? "0" : homeScore) + " – " + (isEmpty(awayScore) ? "0" : awayScore);
+            text.setTextAlign(Paint.Align.CENTER);
+            text.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+            text.setFakeBoldText(true);
+            text.setTextSize(70);
+            float scoreW = text.measureText(scoreText);
+            Paint infoPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            infoPaint.setTextAlign(Paint.Align.CENTER);
+            infoPaint.setTypeface(Typeface.DEFAULT);
+            infoPaint.setTextSize(26);
+            infoPaint.setColor(Color.rgb(204, 214, 225));
+            String infoText = info == null ? "" : info;
+            float midW = Math.min(W / 3f, Math.max(scoreW, infoPaint.measureText(infoText)) + 84);
+            float midX = (W - midW) / 2f;
+            text.setColor(Color.WHITE);
+            canvas.drawText(scoreText, W / 2f, baseline(text, 10, 86), text);
+            text.setFakeBoldText(false);
+            if (!infoText.isEmpty()) canvas.drawText(fit(infoPaint, infoText, midW), W / 2f, baseline(infoPaint, 96, 32), infoPaint);
+
+            final float pad = 38, dot = 16, gap = 15, nameH = 56;
+            boolean showServer = "home".equals(serving) && !isEmpty(server);
+            Paint name = new Paint(Paint.ANTI_ALIAS_FLAG);
+            name.setTypeface(Typeface.DEFAULT_BOLD);
+            name.setTextSize(46);
+            name.setColor(Color.WHITE);
+
+            // Left: our team, with our server under it.
+            float lx = pad;
+            float nameY = showServer ? 14 : (BAR_H - nameH) / 2f;
+            if ("home".equals(serving)) {
+                fill.setColor(yellow);
+                canvas.drawCircle(lx + dot / 2f, nameY + nameH / 2f, dot / 2f, fill);
+                lx += dot + gap;
+            }
+            if (!isEmpty(home)) {
+                name.setTextAlign(Paint.Align.LEFT);
+                canvas.drawText(fit(name, home, midX - lx), lx, baseline(name, nameY, nameH), name);
+            }
+            if (showServer) {
+                Paint sp = new Paint(Paint.ANTI_ALIAS_FLAG);
+                sp.setTypeface(Typeface.DEFAULT);
+                sp.setTextSize(36);
+                sp.setColor(yellow);
+                sp.setTextAlign(Paint.Align.LEFT);
+                canvas.drawText(fit(sp, server, midX - pad), pad, baseline(sp, 74, 46), sp);
+            }
+
+            // Right: the opponent, right-aligned, dot on the outside.
+            float rx = W - pad;
+            float awayY = (BAR_H - nameH) / 2f;
+            if ("away".equals(serving)) {
+                fill.setColor(yellow);
+                canvas.drawCircle(rx - dot / 2f, awayY + nameH / 2f, dot / 2f, fill);
+                rx -= dot + gap;
+            }
+            if (!isEmpty(away)) {
+                name.setTextAlign(Paint.Align.RIGHT);
+                canvas.drawText(fit(name, away, rx - (midX + midW)), rx, baseline(name, awayY, nameH), name);
+            }
+        }
+
+        if (!isEmpty(play)) {
+            text.setTextAlign(Paint.Align.CENTER);
+            text.setTypeface(Typeface.DEFAULT_BOLD);
+            text.setTextSize(40);
+            String p = fit(text, play, W - 120);
+            float width = Math.min(W - 80, text.measureText(p) + 56);
+            float top = hasBar ? BAR_H + 14 : 0;
+            fill.setColor(yellow);
+            canvas.drawRoundRect(new RectF((W - width) / 2f, top, (W + width) / 2f, top + 66), 16, 16, fill);
+            text.setColor(Color.rgb(17, 24, 39));
+            canvas.drawText(p, W / 2f, baseline(text, top + 8, 50), text);
+        }
+        return bitmap;
+    }
+
+    /** Baseline that centers one line of text vertically in [top, top + height]. */
+    private static float baseline(Paint paint, float top, float height) {
+        Paint.FontMetrics fm = paint.getFontMetrics();
+        return top + (height - (fm.descent - fm.ascent)) / 2f - fm.ascent;
+    }
+
     static final int BRAND_WIDTH = 600;
     static final int BRAND_HEIGHT = 112;
 
@@ -100,6 +207,7 @@ final class ScoreOverlay {
     }
 
     private static String fit(Paint paint, String s, float max) {
+        if (max <= 0) return "";
         if (paint.measureText(s) <= max) return s;
         String out = s;
         while (out.length() > 1 && paint.measureText(out + "…") > max) out = out.substring(0, out.length() - 1);

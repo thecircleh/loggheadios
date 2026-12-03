@@ -57,7 +57,11 @@ export interface GameCameraPlugin {
   /** Stops any recording and removes the camera. Emits 'closed'. */
   close(): Promise<void>;
   /** Scoreboard text on the camera screen, e.g. title "Lakers 18 – 16 Waves", subtitle "Set 2". */
-  setScoreboard(options: { title?: string; subtitle?: string; status?: string; connected?: boolean }): Promise<void>;
+  setScoreboard(options: {
+    title?: string; subtitle?: string; status?: string; connected?: boolean;
+    /** Live stream bar: team names, points, "Set 2 · Sets 1–0", who serves ("home" | "away" | ""), "Serving: #12 Ava". */
+    home?: string; away?: string; homeScore?: string; awayScore?: string; info?: string; serving?: string; server?: string;
+  }): Promise<void>;
   /** Banner under the scoreboard for a few seconds, e.g. "KILL · #12 Ava". */
   showPlay(options: { text: string }): Promise<void>;
   /** Where the recording is right now (for rally markers). */

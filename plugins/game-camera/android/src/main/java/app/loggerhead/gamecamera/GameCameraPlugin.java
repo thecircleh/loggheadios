@@ -118,6 +118,8 @@ public class GameCameraPlugin extends Plugin {
     private String sbTitle = "";
     private String sbSubtitle = "";
     private String sbPlay = "";
+    // Full-width stream bar (see ScoreOverlay.renderBar).
+    private String sbHome = "", sbAway = "", sbHomeScore = "", sbAwayScore = "", sbInfo = "", sbServing = "", sbServer = "";
     private final Runnable clearLivePlay = () -> {
         sbPlay = "";
         refreshLiveOverlay();
@@ -311,7 +313,13 @@ public class GameCameraPlugin extends Plugin {
     }
 
     private void refreshLiveOverlay() {
-        if (live != null) live.setOverlay(ScoreOverlay.render(sbTitle, sbSubtitle, sbPlay));
+        if (live == null) return;
+        boolean barEmpty = sbHome.isEmpty() && sbAway.isEmpty();
+        if (barEmpty && !sbTitle.isEmpty()) {
+            live.setOverlay(ScoreOverlay.render(sbTitle, sbSubtitle, sbPlay), false);
+        } else {
+            live.setOverlay(ScoreOverlay.renderBar(sbHome, sbAway, sbHomeScore, sbAwayScore, sbInfo, sbServing, sbServer, sbPlay), true);
+        }
     }
 
     private void restoreOrientation() {
@@ -497,6 +505,13 @@ public class GameCameraPlugin extends Plugin {
         Boolean connected = call.getBoolean("connected");
         if (title != null) sbTitle = title;
         if (subtitle != null) sbSubtitle = subtitle;
+        if (call.getString("home") != null) sbHome = call.getString("home");
+        if (call.getString("away") != null) sbAway = call.getString("away");
+        if (call.getString("homeScore") != null) sbHomeScore = call.getString("homeScore");
+        if (call.getString("awayScore") != null) sbAwayScore = call.getString("awayScore");
+        if (call.getString("info") != null) sbInfo = call.getString("info");
+        if (call.getString("serving") != null) sbServing = call.getString("serving");
+        if (call.getString("server") != null) sbServer = call.getString("server");
         refreshLiveOverlay();
         main.post(() -> {
             if (root != null) {

@@ -29,7 +29,7 @@ export function announcePlay({ label, name, number }) {
   } catch {}
 }
 
-const playerName = ({ name, number }) => {
+export const playerName = ({ name, number }) => {
   if (name.startsWith('#')) return name;
   const hasNumber = number !== undefined && number !== null && number !== '' && number !== '?';
   return `${hasNumber ? `#${number} ` : ''}${name}`.trim();
@@ -78,7 +78,7 @@ export async function stopCameraLink(token, matchId) {
 // code is created, so a camera that joins starts in sync), with the latest highlight play.
 // In a collaborative match the server also feeds the camera from the shared match (every
 // collaborator's points and plays), so this phone leaves plays to the server.
-export function useCameraScoreFeed({ token, matchId, us, them, set, ourSets, oppSets, serving, teamName, opponentName, collaborative = false }) {
+export function useCameraScoreFeed({ token, matchId, us, them, set, ourSets, oppSets, serving, server = '', teamName, opponentName, collaborative = false }) {
   const [code, setCode] = useState(() => savedCameraCode(matchId));
   const lastSent = useRef('');
   const [play, setPlay] = useState(null); // { id, text }
@@ -115,7 +115,7 @@ export function useCameraScoreFeed({ token, matchId, us, them, set, ourSets, opp
 
   useEffect(() => {
     if (!code || !token || !matchId) return undefined;
-    const score = { us, them, set, ourSets, oppSets, serving, teamName, opponentName, play };
+    const score = { us, them, set, ourSets, oppSets, serving, server, teamName, opponentName, play };
     const key = JSON.stringify([code, score]);
     if (key === lastSent.current) return undefined;
     // Short wait so a point and its side-out / set change go as one update.
@@ -127,5 +127,5 @@ export function useCameraScoreFeed({ token, matchId, us, them, set, ourSets, opp
       });
     }, 150);
     return () => clearTimeout(id);
-  }, [code, token, matchId, us, them, set, ourSets, oppSets, serving, teamName, opponentName, play]);
+  }, [code, token, matchId, us, them, set, ourSets, oppSets, serving, server, teamName, opponentName, play]);
 }

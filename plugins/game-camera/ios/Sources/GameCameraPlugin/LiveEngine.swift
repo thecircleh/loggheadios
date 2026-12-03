@@ -123,7 +123,7 @@ final class LiveEngine {
         let score = ImageScreenObject()
         score.horizontalAlignment = .center
         score.verticalAlignment = .top
-        score.layoutMargin = .init(top: 24, left: 0, bottom: 0, right: 0)
+        score.layoutMargin = .init(top: 0, left: 0, bottom: 0, right: 0) // full-width bar, flush to the top
         try? await mixer.screen.addChild(score)
 
         let brand = ImageScreenObject()
@@ -310,10 +310,112 @@ final class LiveEngine {
     }
 }
 
+/// What the full-width scoreboard bar shows (set from JS by setScoreboard).
+struct ScoreBar {
+    var home = ""
+    var away = ""
+    var homeScore = ""
+    var awayScore = ""
+    var info = ""      // "Set 2 · Sets 1–0"
+    var serving = ""   // "home" | "away" | ""
+    var server = ""    // "Serving: #12 Ava" (only while home serves)
+    var isEmpty: Bool { home.isEmpty && away.isEmpty }
+}
+
 /// The pictures drawn into a live video: the scoreboard (with the play banner under it for a
 /// few seconds) and the Loggerhead tag. Same look as Android.
 @MainActor
 enum ScoreArt {
+    static let barWidth: CGFloat = 1920
+    static let barHeight: CGFloat = 136
+
+    /// Full-width bar across the top of the 1920×1080 frame: our team on the left (with our
+    /// server under it), the score and set in the middle, the opponent on the right, a yellow dot
+    /// by the serving team. The play banner sits just under the bar for a few seconds.
+    static func bar(_ b: ScoreBar, play: String) -> CGImage? {
+        let W = barWidth, barH = barHeight
+        let size = CGSize(width: W, height: 240)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let yellow = UIColor(red: 0.98, green: 0.8, blue: 0.08, alpha: 1)
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            func style(_ align: NSTextAlignment) -> NSMutableParagraphStyle {
+                let p = NSMutableParagraphStyle()
+                p.alignment = align
+                p.lineBreakMode = .byTruncatingTail
+                return p
+            }
+            if !b.isEmpty {
+                UIColor(red: 0.02, green: 0.03, blue: 0.05, alpha: 0.84).setFill()
+                UIBezierPath(rect: CGRect(x: 0, y: 0, width: W, height: barH)).fill()
+
+                // Middle: score, and the set line under it.
+                let scoreText = "\(b.homeScore.isEmpty ? "0" : b.homeScore) – \(b.awayScore.isEmpty ? "0" : b.awayScore)" as NSString
+                let scoreAttrs: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.monospacedDigitSystemFont(ofSize: 70, weight: .heavy),
+                    .foregroundColor: UIColor.white, .paragraphStyle: style(.center)
+                ]
+                let infoAttrs: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.systemFont(ofSize: 26, weight: .regular),
+                    .foregroundColor: UIColor(red: 0.8, green: 0.84, blue: 0.88, alpha: 1), .paragraphStyle: style(.center)
+                ]
+                let info = b.info as NSString
+                let midW = min(W / 3, max(scoreText.size(withAttributes: scoreAttrs).width, info.size(withAttributes: infoAttrs).width) + 84)
+                let midX = (W - midW) / 2
+                scoreText.draw(in: CGRect(x: midX, y: 10, width: midW, height: 86), withAttributes: scoreAttrs)
+                if info.length > 0 { info.draw(in: CGRect(x: midX, y: 96, width: midW, height: 32), withAttributes: infoAttrs) }
+
+                let pad: CGFloat = 38, dot: CGFloat = 16, gap: CGFloat = 15, nameH: CGFloat = 56
+                let nameFont = UIFont.systemFont(ofSize: 46, weight: .bold)
+                let showServer = b.serving == "home" && !b.server.isEmpty
+
+                // Left: our team, with our server under it.
+                var lx = pad
+                let nameY: CGFloat = showServer ? 14 : (barH - nameH) / 2
+                if b.serving == "home" {
+                    yellow.setFill()
+                    UIBezierPath(ovalIn: CGRect(x: lx, y: nameY + (nameH - dot) / 2, width: dot, height: dot)).fill()
+                    lx += dot + gap
+                }
+                (b.home as NSString).draw(in: CGRect(x: lx, y: nameY, width: max(0, midX - lx), height: nameH), withAttributes: [
+                    .font: nameFont, .foregroundColor: UIColor.white, .paragraphStyle: style(.left)
+                ])
+                if showServer {
+                    (b.server as NSString).draw(in: CGRect(x: pad, y: 74, width: max(0, midX - pad), height: 46), withAttributes: [
+                        .font: UIFont.systemFont(ofSize: 36, weight: .regular), .foregroundColor: yellow, .paragraphStyle: style(.left)
+                    ])
+                }
+
+                // Right: the opponent, right-aligned, dot on the outside.
+                var rx = W - pad
+                let awayY = (barH - nameH) / 2
+                if b.serving == "away" {
+                    yellow.setFill()
+                    UIBezierPath(ovalIn: CGRect(x: rx - dot, y: awayY + (nameH - dot) / 2, width: dot, height: dot)).fill()
+                    rx -= dot + gap
+                }
+                let rightMin = midX + midW
+                (b.away as NSString).draw(in: CGRect(x: rightMin, y: awayY, width: max(0, rx - rightMin), height: nameH), withAttributes: [
+                    .font: nameFont, .foregroundColor: UIColor.white, .paragraphStyle: style(.right)
+                ])
+            }
+            if !play.isEmpty {
+                let playAttrs: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.systemFont(ofSize: 40, weight: .bold),
+                    .foregroundColor: UIColor(red: 0.07, green: 0.09, blue: 0.15, alpha: 1),
+                    .paragraphStyle: style(.center)
+                ]
+                let width = min(W - 80, (play as NSString).size(withAttributes: playAttrs).width + 56)
+                let top: CGFloat = b.isEmpty ? 0 : barH + 14
+                yellow.setFill()
+                UIBezierPath(roundedRect: CGRect(x: (W - width) / 2, y: top, width: width, height: 66), cornerRadius: 16).fill()
+                (play as NSString).draw(in: CGRect(x: (W - width) / 2 + 20, y: top + 9, width: width - 40, height: 50), withAttributes: playAttrs)
+            }
+        }
+        return image.cgImage
+    }
+
     static func score(title: String, subtitle: String, play: String) -> CGImage? {
         let size = CGSize(width: 960, height: 240)
         let format = UIGraphicsImageRendererFormat()
