@@ -8,7 +8,7 @@ import {PlayerAssignmentModal} from './collaborative/PlayerAssignmentModal';
 import {CollaborativeStatusBar} from './collaborative/CollaborativeStatusBar';
 import { useActionManager } from './collaborative/useActionManager';
 import { useAuth } from './AuthContext';
-import { announcePlay } from '../utils/cameraLink';
+import { announcePlay, announceServer } from '../utils/cameraLink';
  
 
 const getApiUrl = () => {
@@ -1379,6 +1379,7 @@ const logStat = useCallback(async (player, label, statKeys, actionText, options 
     meta: { playerId: player._id, label, statKeys }
   });
   announcePlay({ label, name: player.name, number: player.number });
+  announceServer({ label, name: player.name, number: player.number });
 
   // Try collaborative first
   if (collaborativeMode && isCollaborativeReady()) {

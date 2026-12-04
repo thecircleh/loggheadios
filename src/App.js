@@ -85,7 +85,7 @@ import ClipStitcherPage from "./components/ClipStitcherPage";
 import GameCameraPage from "./components/GameCameraPage";
 import CameraConnectSheet from "./components/CameraConnectSheet";
 import ScoreOnlyPage from "./components/ScoreOnlyPage";
-import { useCameraScoreFeed, playerName as cameraPlayerName } from "./utils/cameraLink";
+import { useCameraScoreFeed, playerName as cameraPlayerName, SERVER_EVENT as CAMERA_SERVER_EVENT } from "./utils/cameraLink";
 
 
 // Constants
@@ -2634,7 +2634,37 @@ const saveScoreImmediately = useCallback(async (newOurScore, newOpponentScore, r
 // Our server, for the stream scoreboard ("Serving: #12 Ava"): Classic and Stat Book only, while
 // we serve. Indoor: the player in position 1 (expressPosition "1", else the position-1 slot);
 // beach: slot 0. Empty when unknown, and the scoreboard then shows just the serve dot.
+// Stat Book (solo) never sets currentServeSide, so the stream works it out from the rally log
+// instead: whoever won the last rally of this set serves. When a player is marked for a serve
+// (attempt, ace or error) we know our server, and show them until we lose a rally.
+// Collaborative matches get the serve side from the server, as before.
+const soloStatBook = location.pathname === "/stat-book" && !collaborativeMode;
+const cameraSetNumber = Number(matchSettings?.currentSet) || 1;
+const cameraSetRallies = (Array.isArray(rallyLog) ? rallyLog : []).filter((r) => r?.set === cameraSetNumber);
+const statBookRalliesRef = useRef({ set: 1, count: 0 });
+statBookRalliesRef.current = { set: cameraSetNumber, count: cameraSetRallies.length };
+const [statBookServeMark, setStatBookServeMark] = useState(null); // { name, set, rallies }
+useEffect(() => {
+  if (!soloStatBook) return undefined;
+  const onServer = (e) => {
+    const { name, number } = e.detail || {};
+    if (!name) return;
+    const { set, count } = statBookRalliesRef.current;
+    setStatBookServeMark({ name: cameraPlayerName({ name, number }).slice(0, 40), set, rallies: count });
+  };
+  window.addEventListener(CAMERA_SERVER_EVENT, onServer);
+  return () => window.removeEventListener(CAMERA_SERVER_EVENT, onServer);
+}, [soloStatBook]);
+const statBookMarkActive = !!statBookServeMark
+  && statBookServeMark.set === cameraSetNumber
+  && cameraSetRallies.slice(statBookServeMark.rallies).every((r) => r.won === "our");
+const statBookLastRally = cameraSetRallies[cameraSetRallies.length - 1];
+const statBookServing = statBookMarkActive ? "our"
+  : statBookLastRally ? (statBookLastRally.won === "our" ? "our" : "their")
+  : null; // first serve of the set: unknown until a point or a serve is logged
+
 const cameraServerName = (() => {
+  if (soloStatBook) return statBookMarkActive ? statBookServeMark.name : "";
   if (location.pathname !== "/classic" && location.pathname !== "/stat-book") return "";
   if (currentServeSide !== "our" || !Array.isArray(courtPlayers)) return "";
   const beach = matchSettings?.beachMode === true || courtPlayers.length === 2;
@@ -2656,7 +2686,9 @@ useCameraScoreFeed({
   set: Number(matchSettings?.currentSet) || (Number(ourSetsWon) || 0) + (Number(opponentSetsWon) || 0) + 1,
   ourSets: Number(ourSetsWon) || 0,
   oppSets: Number(opponentSetsWon) || 0,
-  serving: location.pathname === "/match-tracking" ? null : (currentServeSide === "our" ? "our" : "their"),
+  serving: location.pathname === "/match-tracking" ? null
+    : soloStatBook ? statBookServing
+    : (currentServeSide === "our" ? "our" : "their"),
   server: cameraServerName,
   teamName: matchSettings?.teamName || "",
   opponentName: matchSettings?.opponentName || "",

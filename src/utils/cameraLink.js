@@ -29,6 +29,17 @@ export function announcePlay({ label, name, number }) {
   } catch {}
 }
 
+// Stat Book: a player was marked for a serve (attempt, ace or error), so they're our server.
+// App.js listens and shows "Serving: #12 Ava" on the stream until we lose the serve.
+export const SERVER_EVENT = 'lh-camera-server';
+const SERVE_LABELS = new Set(['Serve Attempt', 'Service Ace', 'Service Error']);
+export function announceServer({ label, name, number }) {
+  if (!SERVE_LABELS.has(label) || !name) return;
+  try {
+    window.dispatchEvent(new CustomEvent(SERVER_EVENT, { detail: { name, number } }));
+  } catch {}
+}
+
 export const playerName = ({ name, number }) => {
   if (name.startsWith('#')) return name;
   const hasNumber = number !== undefined && number !== null && number !== '' && number !== '?';
