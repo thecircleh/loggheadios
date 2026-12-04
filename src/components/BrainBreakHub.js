@@ -1,11 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, Navigate } from 'react-router-dom';
 import { useAuth } from './AuthContext';
 import { loadLocalProgress, mergeProgress, fetchAllGameProgress } from '../utils/gameProgress';
 import PushPrompt from './PushPrompt';
+import { accountId, dailyGameIndex } from '../utils/dailyFreeGame';
 
-// Brain Break games. Subscribers play everything; free users get one game a day,
-// rotating through this list in order (same game for everyone on a given day).
+// Brain Break games. Subscribers play everything; free users get one game a day, picked at
+// random for each person (utils/dailyFreeGame.js) and revealed by the slot machine.
 const GAMES = [
   { id: 'flow',    path: '/puzzle/flow',    storeKey: 'loggerhead_flow_progress',    icon: '🔵', name: 'Flow Puzzles', blurb: 'Connect the dots · Fill the grid', total: 2100, accent: '#3B82F6' },
   { id: 'turtles', path: '/puzzle/turtles', storeKey: 'loggerhead_turtles_progress', icon: '🐢', name: 'Turtle Hunt',  blurb: 'Find the turtles · Read the nests', total: 1000, accent: '#0E7490' },
@@ -19,30 +20,14 @@ const GAMES = [
 // Games free every day on top of the daily one (e.g. ['flow']). Empty = daily game only.
 const ALWAYS_FREE = [];
 const SPIN_KEY = 'lh_brainbreak_spun';
-const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
-// Whole days since the epoch for the viewer's local calendar date.
-const localDayNumber = (d = new Date()) => Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000);
 const localDateKey = (d = new Date()) => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
-
-export const freeGameIndexOn = (date = new Date()) => localDayNumber(date) % GAMES.length;
-export const isFreeToday = (gameId) =>
-  ALWAYS_FREE.includes(gameId) || GAMES[freeGameIndexOn()].id === gameId;
-
-// Next date (within the coming week) a game is free.
-function nextFreeDate(gameIdx) {
-  for (let k = 1; k <= GAMES.length; k++) {
-    const d = new Date();
-    d.setDate(d.getDate() + k);
-    if (freeGameIndexOn(d) === gameIdx) return { date: d, inDays: k };
-  }
-  return null;
-}
 
 // Route guard: subscribers play everything; others only today's free game(s).
 export function SubscriberGame({ gameId, children }) {
-  const { isSubscriber } = useAuth();
-  return isSubscriber || isFreeToday(gameId) ? children : <Navigate to="/puzzle" replace />;
+  const { isSubscriber, user, token } = useAuth();
+  const free = ALWAYS_FREE.includes(gameId) || GAMES[dailyGameIndex(accountId(user, token), GAMES.length)].id === gameId;
+  return isSubscriber || free ? children : <Navigate to="/puzzle" replace />;
 }
 
 // ── Slot machine: three reels that always land on today's game ───────────────
@@ -91,11 +76,13 @@ function SlotMachine({ target, onDone }) {
 
 export default function BrainBreakHub({ isNative = false }) {
   const navigate = useNavigate();
-  const { token, isSubscriber } = useAuth();
-  const todayIdx = freeGameIndexOn();
+  const { token, user, isSubscriber } = useAuth();
+  const myId = accountId(user, token);
+  const todayIdx = dailyGameIndex(myId, GAMES.length);
+  const spunValue = `${myId}:${localDateKey()}`; // per account, for shared devices
   const today = GAMES[todayIdx];
   const [spunToday, setSpunToday] = useState(() => {
-    try { return localStorage.getItem(SPIN_KEY) === localDateKey(); } catch { return false; }
+    try { return localStorage.getItem(SPIN_KEY) === spunValue; } catch { return false; }
   });
   const [counts, setCounts] = useState(() =>
     Object.fromEntries(GAMES.map(g => [g.id, Object.keys(loadLocalProgress(g.storeKey)).length]))
@@ -120,10 +107,13 @@ export default function BrainBreakHub({ isNative = false }) {
 
   const markSpun = () => {
     setSpunToday(true);
-    try { localStorage.setItem(SPIN_KEY, localDateKey()); } catch {}
+    try { localStorage.setItem(SPIN_KEY, spunValue); } catch {}
   };
 
-  const tomorrow = GAMES[(todayIdx + 1) % GAMES.length];
+  // Until a free user spins, the list keeps today's game secret, so the spin is the reveal.
+  const hidden = !isSubscriber && !spunToday;
+  const slotRef = useRef(null);
+  const goToSpin = () => slotRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 
   return (
     <div style={{ padding: isNative ? 'max(env(safe-area-inset-top),16px) 16px calc(90px + env(safe-area-inset-bottom))' : '16px', maxWidth: 560, margin: '0 auto' }}>
@@ -143,12 +133,12 @@ export default function BrainBreakHub({ isNative = false }) {
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontSize: 11, fontWeight: 900, letterSpacing: '0.08em', opacity: 0.85 }}>TODAY'S FREE GAME</div>
               <div style={{ fontSize: 19, fontWeight: 900 }}>{today.name}</div>
-              <div style={{ fontSize: 12, opacity: 0.85, marginTop: 2 }}>Tomorrow: {tomorrow.icon} {tomorrow.name}</div>
+              <div style={{ fontSize: 12, opacity: 0.85, marginTop: 2 }}>Spin again tomorrow for a new one</div>
             </div>
             <button onClick={() => navigate(today.path)} style={{ padding: '10px 16px', borderRadius: 10, border: 'none', background: '#FDE047', color: '#4C1D95', fontWeight: 900, fontSize: 14, cursor: 'pointer' }}>Play →</button>
           </div>
         ) : (
-          <SlotMachine target={todayIdx} onDone={markSpun} />
+          <div ref={slotRef}><SlotMachine target={todayIdx} onDone={markSpun} /></div>
         )
       )}
 
@@ -158,11 +148,9 @@ export default function BrainBreakHub({ isNative = false }) {
       <div style={{ display: 'grid', gap: 12 }}>
         {GAMES.map((g, idx) => {
           const done = counts[g.id] || 0;
-          const unlocked = isSubscriber || isFreeToday(g.id);
-          const freeNext = !unlocked && nextFreeDate(idx);
-          const freeLabel = freeNext && (freeNext.inDays === 1 ? 'Free tomorrow' : `Free on ${DAY_NAMES[freeNext.date.getDay()]}`);
+          const unlocked = isSubscriber || ALWAYS_FREE.includes(g.id) || (!hidden && idx === todayIdx);
           return (
-            <button key={g.id} onClick={() => navigate(unlocked ? g.path : '/profile?section=subscription')} style={{
+            <button key={g.id} onClick={() => (unlocked ? navigate(g.path) : hidden ? goToSpin() : navigate('/profile?section=subscription'))} style={{
               display: 'flex', alignItems: 'center', gap: 14, textAlign: 'left', width: '100%',
               padding: '16px 16px', borderRadius: 12, border: `1px solid ${!isSubscriber && unlocked ? '#A78BFA' : '#e5e7eb'}`,
               background: unlocked ? '#fff' : '#F9FAFB', cursor: 'pointer', boxShadow: '0 1px 4px rgba(0,0,0,0.06)',
@@ -174,7 +162,7 @@ export default function BrainBreakHub({ isNative = false }) {
                   {!isSubscriber && unlocked && <span style={{ marginLeft: 8, fontSize: 10, fontWeight: 900, color: '#fff', background: '#7C3AED', borderRadius: 4, padding: '2px 6px', verticalAlign: 'middle' }}>FREE TODAY</span>}
                 </div>
                 <div style={{ fontSize: 12, color: '#888', marginTop: 2 }}>
-                  {unlocked ? g.blurb : `🔒 Premium · ${freeLabel}`}
+                  {unlocked ? g.blurb : hidden ? '🎰 Spin to see if it’s free today' : '🔒 Premium · Not today’s free game'}
                 </div>
                 <div style={{ height: 4, borderRadius: 2, background: '#f0f0f0', marginTop: 8, overflow: 'hidden' }}>
                   <div style={{ height: '100%', width: `${Math.min(100, (done / g.total) * 100)}%`, background: unlocked ? g.accent : '#D1D5DB' }} />
@@ -188,7 +176,7 @@ export default function BrainBreakHub({ isNative = false }) {
 
       {!isSubscriber && (
         <div style={{ textAlign: 'center', marginTop: 16, fontSize: 13, color: '#6B7280' }}>
-          A new free game every day.{' '}
+          A new random free game every day.{' '}
           <button onClick={() => navigate('/profile?section=subscription')} style={{ background: 'none', border: 'none', padding: 0, color: '#7C3AED', fontWeight: 800, cursor: 'pointer', fontSize: 13 }}>
             Go Premium to play all {GAMES.length} anytime →
           </button>

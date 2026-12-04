@@ -119,9 +119,11 @@ export default function PushNotificationSettings() {
             'When a match your claimed player is in ends: who won and their stats.',
             hasPremium ? null : 'Claimed players are a Premium feature.')}
           {row('dailyGame', '🎰 Today\'s free Brain Break game',
-            'One reminder at 9 AM with the day\'s free game.')}
+            'One reminder at 9 AM to spin for the day\'s free game.')}
           {row('news', '📣 News & tips from Loggerhead',
             'Occasional announcements about new features. Off unless you turn it on.')}
+          {'subscriberAlerts' in prefs && row('subscriberAlerts', '💳 Subscriber alerts (admin)',
+            'Whenever someone subscribes, redeems a gift code or cancels.')}
           <button type="button" onClick={test} style={{ marginTop: 8, background: 'none', border: 'none', padding: 0, color: 'var(--blue, #2563eb)', fontWeight: 700, fontSize: 13, cursor: 'pointer' }}>
             Send a test notification
           </button>
