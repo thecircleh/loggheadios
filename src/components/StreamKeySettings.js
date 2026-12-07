@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { useAuth } from './AuthContext';
 import { getApiUrl } from '../utils/getApiUrl';
-import { connectYouTube, disconnectYouTube, setFacebookPage, youtubeStatus } from '../utils/youtube';
+import { canConnectFacebook, connectYouTube, disconnectYouTube, setFacebookPage, youtubeStatus } from '../utils/youtube';
 
 const API_URL = getApiUrl();
 const muted = { fontSize: 12, color: 'var(--text-muted, #6b7280)' };
@@ -101,7 +101,7 @@ function YouTubeConnect({ token }) {
 }
 
 // Connect Facebook: Loggerhead creates and ends live videos on a Facebook Page they manage.
-function FacebookConnect({ token }) {
+function FacebookConnect({ token, canFacebook }) {
   const [status, setStatus] = useState(null); // { connected, name, pages, pageId, pageName }
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(() => {
@@ -168,6 +168,25 @@ function FacebookConnect({ token }) {
     }
   };
 
+  // Waiting on Meta App Review: show "Coming soon" unless they're an admin or tester, or already connected.
+  if (!canFacebook && status !== null && !status.connected) {
+    return (
+      <div style={{ padding: '10px 0', borderTop: '1px solid var(--border, #e5e7eb)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
+          <strong>Connect Facebook</strong>
+          <span style={{ fontSize: 12, fontWeight: 700, color: '#92400e', background: '#fef3c7', borderRadius: 999, padding: '2px 10px' }}>
+            Coming soon
+          </span>
+        </div>
+        <p style={{ margin: '4px 0 0', ...muted }}>
+          Soon you'll sign in with Facebook once, and Loggerhead will create and end each live video on your
+          Page for you. To stream to Facebook now, save a Facebook stream key below (your profile, a Page or
+          a Group).
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div ref={boxRef} style={{ padding: '10px 0', borderTop: '1px solid var(--border, #e5e7eb)' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
@@ -221,14 +240,14 @@ const PLATFORMS = [
   {
     key: 'facebook',
     label: 'Facebook (profile, Page or Group)',
-    where: 'facebook.com/live/producer › choose where to post (Profile, Page or Group) › set up the live video › Streaming software › copy the Stream key and paste it here. Then choose when to go live. Now: in the app choose Facebook › Use a Facebook stream key, tap the red button, then click Go live in Live Producer here. Schedule (up to 24 hours ahead): Facebook starts it by itself at that time once the phone is sending, like YouTube Auto-start. Click End live video in Live Producer after the match.',
+    where: 'facebook.com/live/producer › choose where to post (Profile, Page or Group) › set up the live video › Streaming software › copy the Stream key and paste it here. Turn on Use a persistent stream key so the key keeps working, and copy the whole key (it is long and often ends in ?s_bl=1…). Then choose when to go live. Now: in the app choose Facebook, tap the red button, then click Go live in Live Producer here. Schedule (up to 24 hours ahead): Facebook starts it by itself at that time once the phone is sending, like YouTube Auto-start. Click End live video in Live Producer after the match.',
   },
 ];
 
 // Profile card (Premium): save the YouTube stream key here, on a computer where they're
 // easy to copy, and the filming phone uses them when it goes live (Film a Match).
 export default function StreamKeySettings() {
-  const { token, hasPremium } = useAuth();
+  const { token, hasPremium, user } = useAuth();
   const [saved, setSaved] = useState(null); // { youtube: { last4 } | null }
   const [drafts, setDrafts] = useState({ youtube: '', facebook: '' });
   const [showKey, setShowKey] = useState(false);
@@ -270,7 +289,7 @@ export default function StreamKeySettings() {
         match in the Loggerhead app and go live, your phone uses them.
       </p>
       <YouTubeConnect token={token} />
-      <FacebookConnect token={token} />
+      <FacebookConnect token={token} canFacebook={canConnectFacebook(user)} />
       <p style={{ margin: '10px 0 0', fontSize: 13, fontWeight: 700 }}>Or use a stream key</p>
       {PLATFORMS.map((p) => {
         const current = saved?.[p.key];

@@ -21,7 +21,8 @@ export function judgeStream(st) {
   const healthTime = (st.goodMs || 0) + (st.fairMs || 0) + (st.poorMs || 0);
   const poorShare = healthTime ? (st.poorMs || 0) / healthTime : 0;
   const tags = [];
-  if (!st.reachedLive) tags.push("Never connected");
+  if (!st.reachedLive) tags.push(st.failReason ? `Never connected: ${st.failReason}` : "Never connected");
+  else if (st.failReason && (st.reconnects || 0) > 0) tags.push(`Last drop: ${st.failReason}`);
   if ((st.reconnects || 0) > 0) tags.push(`Dropped ${st.reconnects}×`);
   if (poorShare > POOR_SHARE) tags.push(`Red ${Math.round(poorShare * 100)}% of the time`);
   if ((st.hotMs || 0) > 60000) tags.push("Phone hot");

@@ -37,6 +37,7 @@ export function createStreamLog(plan) {
     minKbps: null,
     targetKbps: Math.round((QUALITIES[plan.quality]?.mbps || 1.5) * 1000),
     endedAs: 'open',
+    failReason: '', // the camera's last "couldn't connect / dropped" message, e.g. a rejected stream key
   };
   let state = 'connecting';
   let stateAt = startedAt;
@@ -52,8 +53,9 @@ export function createStreamLog(plan) {
   };
 
   return {
-    onLive(next) {
+    onLive(next, message) {
       const now = Date.now();
+      if ((next === 'failed' || next === 'reconnecting') && message) log.failReason = String(message).slice(0, 200);
       closeState(now);
       if (next === 'live' && !log.reachedLive) {
         log.reachedLive = true;

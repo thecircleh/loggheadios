@@ -12,7 +12,7 @@ import { trackFeature, trackFeatureLength } from '../utils/featureUsage';
 import { createStreamLog } from '../utils/streamQuality';
 import { noteHappyMoment } from '../utils/appReview';
 import {
-  SERVICE_LABEL, YT_PRIVACY, broadcastStatus, connectYouTube, createBroadcast, endBroadcast, setFacebookPage, shareLink,
+  SERVICE_LABEL, canConnectFacebook, YT_PRIVACY, broadcastStatus, connectYouTube, createBroadcast, endBroadcast, setFacebookPage, shareLink,
   youtubeStatus,
 } from '../utils/youtube';
 
@@ -65,7 +65,7 @@ const scoreLine = (teams, score) =>
 // (the "rally markers"), so highlight reels line up exactly later. Premium.
 export default function GameCameraPage() {
   const navigate = useNavigate();
-  const { token, isSubscriber } = useAuth();
+  const { token, isSubscriber, user } = useAuth();
   const [codeInput, setCodeInput] = useState('');
   const [link, setLink] = useState(null); // { code, matchId, teamName, opponentName }
   const [score, setScore] = useState(null);
@@ -336,7 +336,7 @@ export default function GameCameraPage() {
           });
         }
         if (!row) return;
-        row.log.onLive(e.state);
+        row.log.onLive(e.state, e.message);
         saveStream(row);
         if (e.state === 'ended') streamUsageRef.current = null;
       }));
@@ -480,8 +480,11 @@ export default function GameCameraPage() {
   // stream key instead.
   const ytConnected = streamTarget.platform === 'youtube' && !!yt?.connected;
   const isFacebook = streamTarget.platform === 'facebook';
-  const fbKeyMode = isFacebook && !!streamTarget.fbKey; // Live Producer stream key (profile)
-  const fbReady = isFacebook && !fbKeyMode && !!fb?.connected && !!fb.pageId;
+  const fbPageConnected = !!fb?.connected && !!fb.pageId;
+  // Until Connect Facebook is out of Meta review, a stream key is the way to stream to Facebook.
+  const fbConnectSoon = !canConnectFacebook(user) && !fbPageConnected;
+  const fbKeyMode = isFacebook && (!!streamTarget.fbKey || fbConnectSoon); // Live Producer stream key
+  const fbReady = isFacebook && !fbKeyMode && fbPageConnected;
   const connService = fbReady ? 'facebook' : ytConnected && !streamTarget.useKey ? 'youtube' : null;
   const ytMode = !!connService; // Loggerhead makes the broadcast (YouTube or Facebook)
   const useYtConnect = streaming && ytMode;
@@ -826,9 +829,21 @@ export default function GameCameraPage() {
                   </li>
                   <li>After the match, close the camera and click <strong>End live video</strong> in Live Producer.</li>
                 </ol>
-                <button type="button" style={{ ...styles.link, fontSize: 12 }} onClick={() => updateStream({ fbKey: false })}>
-                  Use Connect Facebook instead (Pages, no Go live click)
-                </button>
+                <p style={{ ...styles.muted, fontSize: 12, margin: '0 0 6px' }}>
+                  If it says it couldn't go live: in Live Producer, turn on <strong>Use a persistent stream key</strong>{' '}
+                  (otherwise Facebook makes a new key each time), copy the <strong>whole</strong> key again (it's long
+                  and often ends in <strong>?s_bl=1…</strong>), and keep the Live Producer page open.
+                </p>
+                {fbConnectSoon ? (
+                  <p style={{ ...styles.muted, fontSize: 12, margin: 0 }}>
+                    <strong>Connect Facebook: coming soon.</strong> Sign in with Facebook once and Loggerhead will
+                    create and end each live video on your Page for you. Until then, use a stream key.
+                  </p>
+                ) : (
+                  <button type="button" style={{ ...styles.link, fontSize: 12 }} onClick={() => updateStream({ fbKey: false })}>
+                    Use Connect Facebook instead (Pages, no Go live click)
+                  </button>
+                )}
               </div>
             )}
             {isFacebook && !ytMode && !fbKeyMode && (

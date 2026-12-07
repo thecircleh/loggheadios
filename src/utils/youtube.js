@@ -10,6 +10,14 @@ const auth = (token) => ({ headers: { Authorization: `Bearer ${token}` }, timeou
 const api = (service, path) => `${API_URL}/api/${service === 'facebook' ? 'facebook' : 'youtube'}${path}`;
 
 export const SERVICE_LABEL = { youtube: 'YouTube', facebook: 'Facebook' };
+// Connect Facebook waits on Meta App Review: until then only app testers can sign in, so everyone
+// else is shown "Coming soon" and streams to Facebook with a stream key. Anyone already connected to
+// a Page keeps using it. Set to true once Meta approves the app.
+export const FACEBOOK_CONNECT_READY = false;
+// Admins and testers (User.tester) can use Connect Facebook before then. They also have to be added
+// as testers on the Meta app (Loggerhead Video) until it's approved, or Facebook refuses the sign-in.
+export const canConnectFacebook = (user) =>
+  FACEBOOK_CONNECT_READY || user?.role === 'admin' || user?.tester === true;
 
 export const YT_PRIVACY = {
   unlisted: 'Unlisted (only people with the link)',
