@@ -30,21 +30,60 @@ export function SubscriberGame({ gameId, children }) {
   return isSubscriber || free ? children : <Navigate to="/puzzle" replace />;
 }
 
-// ── Slot machine: three reels that always land on today's game ───────────────
+// ── Slot machine: three reels; a spin can miss, but the third always lands on today's game ──
 const REEL_H = 64;
+const REEL_MS = [1500, 1950, 2400];
+const WIN_CHANCE = [1 / 3, 1 / 2, 1]; // spin 1, spin 2, spin 3+
+const MISS_TEXT = ['So close! Spin again 🍀', "Almost! Third time's the charm 🍀"];
+
+// A losing line: often a near miss (two of today's game, the last reel just off), never three alike.
+function missLine(target, n) {
+  const other = () => { let x; do { x = Math.floor(Math.random() * n); } while (x === target); return x; };
+  if (Math.random() < 0.6) return [target, target, other()];
+  let line;
+  do { line = [0, 1, 2].map(() => Math.floor(Math.random() * n)); } while (line[0] === line[1] && line[1] === line[2]);
+  return line;
+}
+
 function SlotMachine({ target, onDone }) {
-  const [spinning, setSpinning] = useState(false);
+  const n = GAMES.length;
+  const [shown, setShown] = useState([0, 0, 0]); // the icon each reel shows when still
+  const [plan, setPlan] = useState(null); // { landing: [a, b, c], go } while spinning
+  const [tries, setTries] = useState(0);
+  const [missed, setMissed] = useState(false);
   const [settled, setSettled] = useState(false);
-  // Each reel scrolls through a few full cycles, later reels a cycle longer, then stops on target.
+  const timers = useRef([]);
+  useEffect(() => () => timers.current.forEach(clearTimeout), []);
+  const spinning = !!plan;
+
+  // Each reel starts from the icon it shows, scrolls a few full cycles (later reels one more)
+  // and stops on its landing icon.
   const reels = [0, 1, 2].map(k => {
-    const stop = (3 + k) * GAMES.length + target;
-    return { stop, strip: Array.from({ length: stop + 1 }, (_, i) => GAMES[i % GAMES.length]), ms: 1500 + k * 450 };
+    const from = shown[k];
+    const stop = plan ? (3 + k) * n + ((plan.landing[k] - from + n) % n) : 0;
+    return { stop, strip: Array.from({ length: stop + 1 }, (_, i) => GAMES[(from + i) % n]), ms: REEL_MS[k] };
   });
 
   const spin = () => {
-    if (spinning) return;
-    setSpinning(true);
-    setTimeout(() => { setSettled(true); onDone(); }, reels[2].ms + 150);
+    if (spinning || settled) return;
+    const attempt = tries + 1;
+    const win = Math.random() < WIN_CHANCE[Math.min(attempt, WIN_CHANCE.length) - 1];
+    const landing = win ? [target, target, target] : missLine(target, n);
+    setMissed(false);
+    setPlan({ landing, go: false });
+    // Lay out the new strip first, then start the scroll on the next frame.
+    requestAnimationFrame(() => requestAnimationFrame(() => setPlan(p => p && { ...p, go: true })));
+    timers.current.push(setTimeout(() => {
+      setShown(landing);
+      setPlan(null);
+      setTries(attempt);
+      if (win) {
+        setSettled(true);
+        timers.current.push(setTimeout(onDone, 900)); // let the three-of-a-kind sink in
+      } else {
+        setMissed(true);
+      }
+    }, REEL_MS[2] + 150));
   };
 
   return (
@@ -54,8 +93,8 @@ function SlotMachine({ target, onDone }) {
         {reels.map((r, k) => (
           <div key={k} style={{ width: 70, height: REEL_H, overflow: 'hidden', borderRadius: 10, background: '#fff', boxShadow: settled ? '0 0 16px #FDE047' : 'inset 0 4px 8px rgba(0,0,0,0.25)', transition: 'box-shadow 0.3s' }}>
             <div style={{
-              transform: `translateY(${spinning ? -r.stop * REEL_H : 0}px)`,
-              transition: spinning ? `transform ${r.ms}ms cubic-bezier(0.15, 0.6, 0.25, 1)` : 'none',
+              transform: `translateY(${plan?.go ? -r.stop * REEL_H : 0}px)`,
+              transition: plan?.go ? `transform ${r.ms}ms cubic-bezier(0.15, 0.6, 0.25, 1)` : 'none',
             }}>
               {r.strip.map((g, i) => (
                 <div key={i} style={{ height: REEL_H, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 36 }}>{g.icon}</div>
@@ -64,11 +103,15 @@ function SlotMachine({ target, onDone }) {
           </div>
         ))}
       </div>
-      <button onClick={spin} disabled={spinning} style={{
-        padding: '11px 28px', borderRadius: 999, border: 'none', fontSize: 15, fontWeight: 900, cursor: spinning ? 'default' : 'pointer',
-        background: spinning ? 'rgba(255,255,255,0.3)' : '#FDE047', color: '#4C1D95',
+      {missed && !spinning && (
+        <div style={{ fontSize: 14, fontWeight: 800, marginBottom: 10 }}>{MISS_TEXT[Math.min(tries, MISS_TEXT.length) - 1]}</div>
+      )}
+      {settled && <div style={{ fontSize: 15, fontWeight: 900, marginBottom: 10 }}>🎉 Winner!</div>}
+      <button onClick={spin} disabled={spinning || settled} style={{
+        padding: '11px 28px', borderRadius: 999, border: 'none', fontSize: 15, fontWeight: 900, cursor: spinning || settled ? 'default' : 'pointer',
+        background: spinning || settled ? 'rgba(255,255,255,0.3)' : '#FDE047', color: '#4C1D95',
       }}>
-        {spinning ? 'Spinning…' : 'SPIN'}
+        {spinning ? 'Spinning…' : settled ? '🎉' : missed ? 'SPIN AGAIN' : 'SPIN'}
       </button>
     </div>
   );
