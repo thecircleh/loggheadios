@@ -20,7 +20,12 @@ const getApiUrl = () => {
 const API_URL = getApiUrl(); 
 
 const SubmitBlog = () => {
-  const { token } = useAuth();
+  const { token, user } = useAuth();
+  const isAdmin = (user?.role || '').toLowerCase() === 'admin';
+  // Admins can paste finished HTML (callouts, tables). Pasting HTML into the rich-text
+  // editor saves it as escaped text and auto-links every URL, which breaks the links.
+  const [htmlMode, setHtmlMode] = useState(false);
+  const [rawHtml, setRawHtml] = useState('');
   const [title, setTitle] = useState('');
   const [embedUrl, setEmbedUrl] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -125,7 +130,8 @@ const SubmitBlog = () => {
       return;
     }
     
-    if (!editor || !editor.getText().trim()) {
+    const useRaw = isAdmin && htmlMode;
+    if (useRaw ? !rawHtml.trim() : (!editor || !editor.getText().trim())) {
       showNotification('Please add some content to your blog post.', 'error');
       return;
     }
@@ -133,7 +139,7 @@ const SubmitBlog = () => {
     setIsSubmitting(true);
     
     try {
-      const contentHtml = editor.getHTML();
+      const contentHtml = useRaw ? rawHtml : editor.getHTML();
       console.log("Posting blog to:", `${API_URL}/api/blogs`);
       
       await axios.post(`${API_URL}/api/blogs`, { title, contentHtml }, {
@@ -142,7 +148,8 @@ const SubmitBlog = () => {
       
       showNotification('Blog submitted successfully! It will be reviewed shortly.');
       setTitle('');
-      editor.commands.clearContent();
+      if (useRaw) setRawHtml('');
+      else editor.commands.clearContent();
     } catch (error) {
       showNotification('Failed to submit blog post. Please try again.', 'error');
       console.error('Submission error:', error);
@@ -198,8 +205,38 @@ const SubmitBlog = () => {
         </div>
 
         <div style={styles.inputGroup}>
-          <label style={styles.label}>Content</label>
-          
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+            <label style={styles.label}>Content</label>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setHtmlMode((v) => !v)}
+                style={{ ...styles.toolbarButton, width: 'auto', padding: '6px 12px', fontSize: 13 }}
+              >
+                {htmlMode ? '✏️ Use the editor' : '</> Paste HTML'}
+              </button>
+            )}
+          </div>
+
+          {isAdmin && htmlMode ? (
+            <textarea
+              value={rawHtml}
+              onChange={(e) => setRawHtml(e.target.value)}
+              placeholder="Paste the post's HTML here. It's saved exactly as pasted."
+              spellCheck={false}
+              style={{
+                width: '100%',
+                minHeight: 420,
+                boxSizing: 'border-box',
+                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                fontSize: 13,
+                lineHeight: 1.5,
+                padding: 12,
+                borderRadius: 12,
+                border: '1px solid #D1D5DB',
+              }}
+            />
+          ) : (<>
           {editor && (
             <div style={styles.toolbar}>
               {toolbarButtons.map((button, index) => (
@@ -237,6 +274,7 @@ const SubmitBlog = () => {
               </div>
             </div>
           )}
+          </>)}
 
           <input
             id="image-upload"

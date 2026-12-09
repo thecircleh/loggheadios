@@ -99,7 +99,7 @@ const getApiUrl = () => {
 
 const API_URL = getApiUrl(); 
 // Shown next to the logo; keep in step with APP_VERSION in codemagic.yaml.
-const APP_VERSION = "4.8.5";
+const APP_VERSION = "4.8.6";
 const AUTO_SAVE_DELAY = 5000;
 const PERIODIC_SAVE_INTERVAL = 300000;
 
@@ -5128,10 +5128,13 @@ if (location.pathname === "/match-tracking") {
                       v{APP_VERSION}
                     </sub>
                   </span>
+			{/* Signed-out visitors (register/login) have nothing to be notified about. */}
+			{token && (
 			<NotificationBell 
     count={unreadNotifications.length} 
     onClick={() => setShowNotificationModal(true)} 
   />
+			)}
                   
                   {/* Coaches' Corner Free Weekend Scroll - Only show 5 PM Thu to 5 PM Sun Eastern */}
                   {isCoachesCornerFreeWeekend() && (

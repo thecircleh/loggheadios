@@ -39,6 +39,9 @@ const Register = () => {
   const referralCode = searchParams.get('ref'); 
   
   const [teamLogos, setTeamLogos] = useState([]);
+  // Only show the "trusted clubs" strip once a logo has actually loaded, so it never shows as an empty box.
+  const [logosReady, setLogosReady] = useState(false);
+  const [brokenLogos, setBrokenLogos] = useState(() => new Set());
 
   useEffect(() => {
     let isMounted = true;
@@ -97,15 +100,7 @@ const Register = () => {
             className="login-logo"
           />
           <h2 className="login-header">Create Account</h2>
-     <p className="login-subtext">
-  Loggerhead is a FREE live volleyball stat tracker designed for parents, coaches, and players. 
-  Keep in mind  we invite user feedback for anything that works great or seems off.  
-  Please submit that feedback by finding us on{" "}
-  <a href="https://www.facebook.com/people/Loggerheadapp/61575107152681/" target="_blank" rel="noopener noreferrer">
-    Facebook
-  </a>{" "} and sending us a DM!
-  – Happy Logging.
-</p>
+          <p className="login-subtext">Free to start. No credit card.</p>
 
           {error && <p className="login-error">{error}</p>}
 
@@ -152,23 +147,34 @@ const Register = () => {
             <button type="submit" className="primary-button">Register</button>
 			
 			          {teamLogos.length > 0 && (
-            <div className="trusted-clubs">
+            <div className="trusted-clubs" style={logosReady ? undefined : { display: 'none' }}>
               <div className="trusted-clubs-title">
                 The clubs that are trusting Loggerhead for their stats in 2026
               </div>
 
               <div className="logo-marquee" aria-label="Trusted clubs">
                 <div className="logo-track">
-                  {[...teamLogos, ...teamLogos].map((file, idx) => (
-                    <div className="logo-item" key={`${file}-${idx}`}>
-                      <img
-                        src={`/teams/${file}`}
-                        alt=""
-                        loading="lazy"
-                        draggable="false"
-                      />
-                    </div>
-                  ))}
+                  {(() => {
+                    const shown = teamLogos.filter((f) => !brokenLogos.has(f));
+                    return [...shown, ...shown].map((file, idx) => (
+                      <div className="logo-item" key={`${file}-${idx}`}>
+                        <img
+                          src={`/teams/${file}`}
+                          alt=""
+                          draggable="false"
+                          onLoad={() => setLogosReady(true)}
+                          onError={() =>
+                            setBrokenLogos((prev) => {
+                              if (prev.has(file)) return prev;
+                              const next = new Set(prev);
+                              next.add(file);
+                              return next;
+                            })
+                          }
+                        />
+                      </div>
+                    ));
+                  })()}
                 </div>
               </div>
             </div>
