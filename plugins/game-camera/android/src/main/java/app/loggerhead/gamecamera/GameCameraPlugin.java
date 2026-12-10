@@ -312,8 +312,18 @@ public class GameCameraPlugin extends Plugin {
         });
     }
 
+    // Last overlay drawn, so status-only updates don't allocate a new bitmap
+    // (Google Play memory limits). Reset whenever a new LiveSession starts.
+    private LiveSession overlayLive;
+    private String overlayKey;
+
     private void refreshLiveOverlay() {
         if (live == null) return;
+        String key = String.join("\n", sbTitle, sbSubtitle, sbPlay, sbHome, sbAway,
+            sbHomeScore, sbAwayScore, sbInfo, sbServing, sbServer);
+        if (live == overlayLive && key.equals(overlayKey)) return;
+        overlayLive = live;
+        overlayKey = key;
         boolean barEmpty = sbHome.isEmpty() && sbAway.isEmpty();
         if (barEmpty && !sbTitle.isEmpty()) {
             live.setOverlay(ScoreOverlay.render(sbTitle, sbSubtitle, sbPlay), false);

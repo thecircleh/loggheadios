@@ -304,7 +304,7 @@ workflows:
       vars:
         PACKAGE_NAME: "com.loggerheadstat.app"
         REACT_APP_API_URL: "https://api.loggerhead.app"
-        APP_VERSION: "4.8.6"
+        APP_VERSION: "4.8.6.1"
       node: v22.0.0
       java: 21
 
@@ -325,6 +325,26 @@ workflows:
           rm -rf android
           npx cap add android
           npx cap sync android
+
+      - name: Enable R8 code shrinking (Google Play DEX requirement)
+        script: |
+          # Play requires apps with >10 MB of DEX to be at least 25% optimized/shrunk/obfuscated
+          # (enforced from Feb 15, 2027). Capacitor's template ships with minifyEnabled false,
+          # and android/ is recreated every build, so turn R8 on here each time.
+          # Keep rules come from Capacitor itself and from each plugin's consumer-rules.pro.
+          cd $CM_BUILD_DIR
+          python3 - android/app/build.gradle << 'PY'
+          import re, sys
+          path = sys.argv[1]
+          s = open(path).read()
+          s, n = re.subn(r"minifyEnabled\s+false", "minifyEnabled true\n            shrinkResources true", s, count=1)
+          if n != 1:
+              sys.exit("Could not find 'minifyEnabled false' in app/build.gradle; template changed?")
+          s = s.replace("getDefaultProguardFile('proguard-android.txt')", "getDefaultProguardFile('proguard-android-optimize.txt')")
+          open(path, "w").write(s)
+          PY
+          grep -n "minifyEnabled\|shrinkResources\|proguard-android" android/app/build.gradle
+          echo "✅ R8 enabled (mapping.txt is bundled in the AAB for Play crash reports)"
 
       - name: Generate app icons and splash screen
         script: |

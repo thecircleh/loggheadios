@@ -186,6 +186,10 @@ public class ClipStitcherPlugin extends Plugin {
                     : frame;
                 ByteArrayOutputStream jpeg = new ByteArrayOutputStream();
                 small.compress(Bitmap.CompressFormat.JPEG, 70, jpeg);
+                // Free the full-size frame and the thumbnail right away; a long clip list
+                // otherwise holds several full-HD frames at once (Google Play memory limits).
+                if (small != frame) small.recycle();
+                frame.recycle();
                 clip.put("thumbnail", "data:image/jpeg;base64," + Base64.encodeToString(jpeg.toByteArray(), Base64.NO_WRAP));
             }
             return clip;
