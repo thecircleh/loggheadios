@@ -23,6 +23,8 @@ android {
         targetSdkVersion project.hasProperty('targetSdkVersion') ? rootProject.ext.targetSdkVersion : 36
         versionCode 1
         versionName "1.0"
+        // Keep rules the app's R8 pass picks up (see consumer-rules.pro).
+        consumerProguardFiles 'consumer-rules.pro'
     }
     buildTypes {
         release {
