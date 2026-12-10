@@ -304,7 +304,11 @@ workflows:
       vars:
         PACKAGE_NAME: "com.loggerheadstat.app"
         REACT_APP_API_URL: "https://api.loggerhead.app"
-        APP_VERSION: "4.8.6.1"
+        APP_VERSION: "4.8.6.2"
+        # R8 code shrinking: OFF because the 4.8.6.1 build with it on crashed when opening the camera
+        # to stream. Google Play needs it by Feb 15, 2027: get the crash stack trace, fix the keep
+        # rules (plugins/*/android/consumer-rules.pro), then set this back to "true".
+        ENABLE_R8: "false"
       node: v22.0.0
       java: 21
 
@@ -332,6 +336,10 @@ workflows:
           # (enforced from Feb 15, 2027). Capacitor's template ships with minifyEnabled false,
           # and android/ is recreated every build, so turn R8 on here each time.
           # Keep rules come from Capacitor itself and from each plugin's consumer-rules.pro.
+          if [ "$ENABLE_R8" != "true" ]; then
+            echo "R8 is off (ENABLE_R8=$ENABLE_R8); skipping"
+            exit 0
+          fi
           cd $CM_BUILD_DIR
           python3 - android/app/build.gradle << 'PY'
           import re, sys
