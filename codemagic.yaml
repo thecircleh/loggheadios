@@ -304,7 +304,7 @@ workflows:
       vars:
         PACKAGE_NAME: "com.loggerheadstat.app"
         REACT_APP_API_URL: "https://api.loggerhead.app"
-        APP_VERSION: "4.8.6"
+        APP_VERSION: "4.8.6.1"
       node: v22.0.0
       java: 21
 
