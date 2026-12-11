@@ -20,6 +20,8 @@ const YT_CHECK_MS = 45000; // while live: is the broadcast still on YouTube / Fa
 const YT_DONE = ['complete', 'revoked', 'deleted'];
 
 const API_URL = getApiUrl();
+const APP_STORE = "https://apps.apple.com/us/app/loggerhead-volleyball-stats/id6777446545";
+const PLAY_STORE = "https://play.google.com/store/apps/details?id=com.loggerheadstat.app";
 const isNative = () => !!window.Capacitor?.isNativePlatform?.();
 const SERVE = '🏐';
 
@@ -578,8 +580,27 @@ export default function GameCameraPage() {
   if (!isNative()) {
     return (
       <div style={styles.page}>
-        <h2 style={styles.h2}>🎥 Film a Match</h2>
-        <div className="card"><p style={{ margin: 0 }}>Filming works in the Loggerhead app for iPhone and Android.</p></div>
+        <h2 style={styles.h2}>🎥 Stream a Match</h2>
+        <div className="card">
+          <p style={{ margin: 0, fontWeight: 700 }}>Streaming and filming work in the Loggerhead app for iPhone and Android.</p>
+          <p style={{ ...styles.lead, margin: '8px 0 0' }}>
+            Film the match on a phone and stream it live to YouTube or Facebook with the score on screen.
+            Log the stats (or just the score) on a second phone and every point shows on the video.
+          </p>
+          <p style={{ ...styles.lead, margin: '8px 0 0' }}>
+            Get the free app, sign in with this account, then open <strong>Log › Film a Match</strong>.
+          </p>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 14 }}>
+            <a className="primary-button" href={APP_STORE} target="_blank" rel="noopener noreferrer"
+              style={{ textDecoration: 'none' }}>
+              Download for iPhone
+            </a>
+            <a className="primary-button" href={PLAY_STORE} target="_blank" rel="noopener noreferrer"
+              style={{ textDecoration: 'none' }}>
+              Get it on Android
+            </a>
+          </div>
+        </div>
       </div>
     );
   }

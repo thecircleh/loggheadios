@@ -147,6 +147,9 @@ export default function TeamNameBuilder({
   const [showSimilarityConfirm, setShowSimilarityConfirm] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState("");
+  // Team search shows this club season's teams by default; "all" searches every season.
+  const currentSeason = getDefaultYear("club");
+  const [searchSeason, setSearchSeason] = useState(String(currentSeason));
   const [suggestions, setSuggestions] = useState([]);
   const [searchLoading, setSearchLoading] = useState(false);
 
@@ -271,7 +274,8 @@ export default function TeamNameBuilder({
         setSearchLoading(true);
 
         const res = await axios.get(
-          `${apiUrl}/api/users/teams/search?q=${encodeURIComponent(searchQuery)}`,
+          `${apiUrl}/api/users/teams/search?q=${encodeURIComponent(searchQuery)}` +
+            (searchSeason !== "all" ? `&season=${searchSeason}` : ""),
           {
             headers: { Authorization: `Bearer ${token}` },
             withCredentials: true,
@@ -279,7 +283,11 @@ export default function TeamNameBuilder({
         );
 
 if (!cancelled) {
-  const rawResults = Array.isArray(res.data) ? res.data : [];
+  const rawResults = (Array.isArray(res.data) ? res.data : []).filter((item) =>
+    searchSeason === "all" ||
+    String(item.seasonYear || "") === searchSeason ||
+    String(item.name || "").includes(`(${searchSeason})`)
+  );
   const filteredResults = rankTeamSuggestions(rawResults, searchQuery);
   setSuggestions(filteredResults);
 }
@@ -294,7 +302,7 @@ if (!cancelled) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [apiUrl, token, searchQuery]);
+  }, [apiUrl, token, searchQuery, searchSeason]);
 
   useEffect(() => {
     const name = builtName.trim();
@@ -485,6 +493,30 @@ if (!cancelled) {
 
       {/* ── Search ── */}
       <label>Search existing teams</label>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "4px 0 8px" }}>
+        {[String(currentSeason), String(currentSeason - 1), String(currentSeason - 2), "all"].map((opt) => {
+          const selected = searchSeason === opt;
+          return (
+            <button
+              key={opt}
+              type="button"
+              onClick={() => setSearchSeason(opt)}
+              style={{
+                padding: "5px 12px",
+                borderRadius: 999,
+                fontSize: 13,
+                fontWeight: 700,
+                cursor: "pointer",
+                border: selected ? "1.5px solid var(--blue)" : "1px solid var(--border)",
+                background: selected ? "rgba(0,122,255,0.08)" : "#fff",
+                color: selected ? "var(--blue)" : "var(--text-muted)",
+              }}
+            >
+              {opt === "all" ? "All seasons" : `${opt} season`}
+            </button>
+          );
+        })}
+      </div>
       <div style={{ position: "relative" }}>
         <input
           value={searchQuery}
@@ -533,7 +565,9 @@ if (!cancelled) {
             borderRadius: 10,
             border: "1px dashed rgba(0,0,0,0.15)",
           }}>
-            No matches — build a new team below.
+            {searchSeason === "all"
+              ? "No matches — build a new team below."
+              : `No ${searchSeason} teams match. Try another season above, or build a new team below.`}
           </div>
         )}
       </div>

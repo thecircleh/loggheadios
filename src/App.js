@@ -99,7 +99,7 @@ const getApiUrl = () => {
 
 const API_URL = getApiUrl(); 
 // Shown next to the logo; keep in step with APP_VERSION in codemagic.yaml.
-const APP_VERSION = "4.8.6";
+const APP_VERSION = "4.8.7";
 const AUTO_SAVE_DELAY = 5000;
 const PERIODIC_SAVE_INTERVAL = 300000;
 
@@ -683,6 +683,7 @@ function LoggingModeDropdown({ isOpen, onOpen, onClose, onHoverClose, onTrigger,
           <a href="/match-tracking" onClick={onClose} className="ios-dropdown-item">Match Mode</a>
           <a href="/classic" onClick={onClose} className="ios-dropdown-item">Classic Mode</a>
           <a href="/score" onClick={onClose} className="ios-dropdown-item">Score Only Mode</a>
+          <a href="/camera" onClick={onClose} className="ios-dropdown-item">🎥 Stream a Match</a>
         </div>
       )}
     </div>
@@ -5105,6 +5106,8 @@ if (location.pathname === "/match-tracking") {
             <header className={`ios-header-bar${headerScrollHidden ? ' header-scroll-hidden' : ''}`} key={location.pathname}>
               <div className="ios-header-content">
                 <div className="ios-logo-title">
+                  {/* Logo and wordmark go back to the home page. */}
+                  <Link to="/" aria-label="Loggerhead home" style={{ display: "flex", alignItems: "center", gap: 12, textDecoration: "none", color: "inherit" }}>
                   <img
                     src="/web-app-manifest-192x192.png"
                     alt="Loggerhead Logo"
@@ -5128,6 +5131,7 @@ if (location.pathname === "/match-tracking") {
                       v{APP_VERSION}
                     </sub>
                   </span>
+                  </Link>
 			{/* Signed-out visitors (register/login) have nothing to be notified about. */}
 			{token && (
 			<NotificationBell 
@@ -5501,7 +5505,7 @@ if (location.pathname === "/match-tracking") {
               path="/" 
               element={
                 <PrivateRoute>
-                  <HomePage matchSettings={matchSettings} isMobile={isMobile} />
+                  <HomePage matchSettings={matchSettings} setMatchSettings={setMatchSettings} isMobile={isMobile} />
                 </PrivateRoute>
               } 
             />

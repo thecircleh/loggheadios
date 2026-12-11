@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import axios from "axios";
 import { useAuth } from "./AuthContext";
 import stripePrices from "./stripePrices";
@@ -344,6 +344,21 @@ const SubscriptionButtons = ({ isNative }) => {
     false;
 
   const hasPremium = !!derivedHasPremium;
+
+  // Quick subscribe from the home page: /profile?section=subscription&buy=monthly opens the
+  // store's purchase sheet for that plan as soon as the store is ready (apps only).
+  const autoBuyDone = useRef(false);
+  useEffect(() => {
+    if (!isNative || autoBuyDone.current || !initialized || hasPremium) return;
+    const params = new URLSearchParams(window.location.search);
+    const plan = APPLE_SUBSCRIPTION_PLANS.find((p) => p.key === params.get("buy"));
+    if (!plan) return;
+    autoBuyDone.current = true;
+    params.delete("buy");
+    const qs = params.toString();
+    window.history.replaceState(window.history.state, "", `${window.location.pathname}${qs ? `?${qs}` : ""}`);
+    purchase(plan.productId);
+  }, [isNative, initialized, hasPremium, purchase]);
   const volleyballRole = auth?.volleyballRole || user?.volleyballRole || "";
 
   const subStatus = user?.subscription?.status || null;

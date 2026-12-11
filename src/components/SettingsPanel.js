@@ -204,14 +204,25 @@ const SettingsPanel = ({
     return true;
   };
 
-  const [openSections, setOpenSections] = useState({
-    teamRoster: false,
-    matchSettings: false,
-    startMatch: false,
-    scheduled: false,
-    inProcess: false,
-    final: false,
+  // ?open=scheduled|inProcess|final (from the home page) opens that Saved Matches list.
+  const [openSections, setOpenSections] = useState(() => {
+    const open = new URLSearchParams(window.location.search).get('open');
+    return {
+      teamRoster: false,
+      matchSettings: false,
+      startMatch: false,
+      scheduled: open === 'scheduled',
+      inProcess: open === 'inProcess',
+      final: open === 'final',
+    };
   });
+  useEffect(() => {
+    if (!new URLSearchParams(window.location.search).get('open')) return;
+    const t = setTimeout(() => {
+      document.getElementById('saved-matches')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 400);
+    return () => clearTimeout(t);
+  }, []);
   const toggleSection = useCallback((key) => {
     setOpenSections(prev => ({ ...prev, [key]: !prev[key] }));
   }, []);
@@ -3350,7 +3361,7 @@ const nextScheduled = scheduledMatches
       {/* ============================================ */}
       {/* SECTION 4: SAVED MATCHES */}
       {/* ============================================ */}
-      <h2 style={styles.header}>4. Saved Matches</h2>
+      <h2 id="saved-matches" style={styles.header}>4. Saved Matches</h2>
 
 {/* Scheduled Matches Card */}
 <div style={{
