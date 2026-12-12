@@ -1030,6 +1030,7 @@ const handleSendEmails = async () => {
                     <span key={i} title={pl}>{pl === "ios" ? "🍎" : pl === "android" ? "🤖" : "🌐"}</span>
                   ))}
                   {u.appVersion && <AppVersionTag u={u} />}
+                  <SignInTag u={u} />
                   <span title={u.consentToEmails ? "Emails: opted in" : "Emails: not opted in"}>📧{u.consentToEmails ? "✅" : "❌"}</span>
                 </div>
               </div>
@@ -2212,6 +2213,7 @@ const handleSendEmails = async () => {
                           </div>
                         )}
                         {u.appVersion && <div style={{ marginTop: 4 }}><AppVersionTag u={u} /></div>}
+                        <div style={{ marginTop: 4 }}><SignInTag u={u} /></div>
                       </td>
                       <td style={{ border: "1px solid #ccc", padding: 8 }}>{formatLastSeen(u.lastSeen)}</td>
                       <td style={{ border: "1px solid #ccc", padding: 8 }}>{getSubscriptionEndDate(u)}</td>
@@ -2490,6 +2492,25 @@ const handleSendEmails = async () => {
     </div>
   );
 };
+
+// How the user signs in: 🔑 password, 🍎 Apple, G Google, f Facebook. A ⚠️ on Apple means
+// no revoke token was saved (the Apple key wasn't working when they signed in), so deleting the
+// account can't revoke Apple access.
+function SignInTag({ u }) {
+  const si = u.signIn;
+  if (!si) return null;
+  const parts = [];
+  if (si.password) parts.push(['🔑', 'Password']);
+  if (si.apple) parts.push([si.appleRevocable ? '🍎' : '🍎⚠️', si.appleRevocable ? 'Sign in with Apple' : 'Sign in with Apple (no revoke token saved)']);
+  if (si.google) parts.push(['G', 'Sign in with Google']);
+  if (si.facebook) parts.push(['f', 'Sign in with Facebook']);
+  if (!parts.length) return null;
+  return (
+    <span title={parts.map((p) => p[1]).join(', ')} style={{ fontSize: 11, padding: '2px 6px', borderRadius: 99, background: '#F3F4F6', border: '1px solid #D1D5DB', color: '#111', fontWeight: 700, whiteSpace: 'nowrap' }}>
+      {parts.map((p) => p[0]).join(' ')}
+    </span>
+  );
+}
 
 // App version the user last opened, e.g. "🍎 4.8.7"; hover for when.
 function AppVersionTag({ u }) {
