@@ -41,6 +41,29 @@ workflows:
           cd $CM_BUILD_DIR
           REACT_APP_API_URL=$REACT_APP_API_URL npm run build
 
+      - name: Social sign-in providers
+        script: |
+          # Bundle only the sign-in SDKs that are set up in src/socialLoginConfig.json
+          # (the plugin reads plugins.SocialLogin.providers during cap sync). Facebook's SDK
+          # stays out until its app ID and client token are filled in.
+          cd $CM_BUILD_DIR
+          python3 - << 'PY'
+          import json
+          cfg = json.load(open("src/socialLoginConfig.json"))
+          cap = json.load(open("capacitor.config.json"))
+          cap.setdefault("plugins", {})["SocialLogin"] = {
+              "providers": {
+                  "google": True,
+                  "apple": True,
+                  "facebook": bool(cfg.get("facebookAppId") and cfg.get("facebookClientToken")),
+                  "twitter": False,
+              },
+              "logLevel": 1,
+          }
+          json.dump(cap, open("capacitor.config.json", "w"), indent=2)
+          print("✅ SocialLogin providers:", cap["plugins"]["SocialLogin"]["providers"])
+          PY
+
       - name: Add iOS platform
         script: |
           cd $CM_BUILD_DIR
@@ -155,6 +178,59 @@ workflows:
           # Stitch Game Clips saves the joined video to Photos (picking clips needs no permission).
           /usr/libexec/PlistBuddy -c "Add :NSPhotoLibraryAddUsageDescription string 'Loggerhead saves your game videos and highlight reels to Photos.'" "$PLIST" 2>/dev/null || true
           echo "✅ iOS permissions added to Info.plist"
+
+      - name: Sign in with Apple / Google / Facebook (iOS)
+        script: |
+          # Driven by src/socialLoginConfig.json: blank values add nothing, so builds work before
+          # each provider is set up. Sign in with Apple must be enabled on the App ID in the Apple
+          # Developer portal BEFORE appleEnabled is true, or signing fails.
+          python3 - "$CM_BUILD_DIR" << 'PY'
+          import json, os, plistlib, sys
+          root = sys.argv[1]
+          cfg = json.load(open(os.path.join(root, "src/socialLoginConfig.json")))
+          app = os.path.join(root, "ios/App/App")
+          info_path, ent_path = os.path.join(app, "Info.plist"), os.path.join(app, "App.entitlements")
+          info = plistlib.load(open(info_path, "rb"))
+          ent = plistlib.load(open(ent_path, "rb"))
+          schemes = []
+          if cfg.get("appleEnabled"):
+              ent["com.apple.developer.applesignin"] = ["Default"]
+              print("✅ Sign in with Apple entitlement")
+          gid = cfg.get("googleIosClientId", "")
+          if gid:
+              schemes.append(".".join(reversed(gid.split("."))))
+              info["GIDClientID"] = gid
+              print("✅ Google sign-in URL scheme")
+          fb, tok = cfg.get("facebookAppId", ""), cfg.get("facebookClientToken", "")
+          if fb and tok:
+              schemes.append("fb" + fb)
+              info.update({
+                  "FacebookAppID": fb, "FacebookClientToken": tok, "FacebookDisplayName": "Loggerhead",
+                  # No app events or advertising ID: sign-in only (Apple tracking rules).
+                  "FacebookAutoLogAppEventsEnabled": False, "FacebookAdvertiserIDCollectionEnabled": False,
+              })
+              q = info.setdefault("LSApplicationQueriesSchemes", [])
+              for x in ["fbapi", "fbauth", "fb-messenger-share-api", "fbauth2", "fbshareextension"]:
+                  if x not in q:
+                      q.append(x)
+              # Start the Facebook SDK at launch (the call only compiles if the SDK is linked).
+              ad = os.path.join(app, "AppDelegate.swift")
+              src = open(ad).read()
+              marker = "didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {"
+              if "FBSDKCoreKit" not in src and marker in src:
+                  src = src.replace("import Capacitor", "import Capacitor\n#if canImport(FBSDKCoreKit)\nimport FBSDKCoreKit\n#endif", 1)
+                  src = src.replace(marker, marker + "\n        #if canImport(FBSDKCoreKit)\n        ApplicationDelegate.shared.application(application, didFinishLaunchingWithOptions: launchOptions)\n        #endif", 1)
+                  open(ad, "w").write(src)
+              print("✅ Facebook sign-in settings")
+          if schemes:
+              types = info.setdefault("CFBundleURLTypes", [])
+              have = {x for t in types for x in t.get("CFBundleURLSchemes", [])}
+              for x in schemes:
+                  if x not in have:
+                      types.append({"CFBundleURLSchemes": [x]})
+          plistlib.dump(info, open(info_path, "wb"))
+          plistlib.dump(ent, open(ent_path, "wb"))
+          PY
 
       - name: Inject app icons and splash screen
         script: |
@@ -323,6 +399,29 @@ workflows:
           cd $CM_BUILD_DIR
           REACT_APP_API_URL=$REACT_APP_API_URL npm run build
 
+      - name: Social sign-in providers
+        script: |
+          # Bundle only the sign-in SDKs that are set up in src/socialLoginConfig.json
+          # (the plugin reads plugins.SocialLogin.providers during cap sync). Facebook's SDK
+          # stays out until its app ID and client token are filled in.
+          cd $CM_BUILD_DIR
+          python3 - << 'PY'
+          import json
+          cfg = json.load(open("src/socialLoginConfig.json"))
+          cap = json.load(open("capacitor.config.json"))
+          cap.setdefault("plugins", {})["SocialLogin"] = {
+              "providers": {
+                  "google": True,
+                  "apple": True,
+                  "facebook": bool(cfg.get("facebookAppId") and cfg.get("facebookClientToken")),
+                  "twitter": False,
+              },
+              "logLevel": 1,
+          }
+          json.dump(cap, open("capacitor.config.json", "w"), indent=2)
+          print("✅ SocialLogin providers:", cap["plugins"]["SocialLogin"]["providers"])
+          PY
+
       - name: Add Android platform
         script: |
           cd $CM_BUILD_DIR
@@ -408,6 +507,27 @@ workflows:
           grep -q 'RECORD_AUDIO' "$MANIFEST" || \
             sed -i 's|<uses-permission android:name="android.permission.INTERNET"|<uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.INTERNET"|' "$MANIFEST"
           echo "✅ AndroidManifest permissions set"
+
+          # Facebook sign-in: the Facebook SDK adds the advertising ID permission; Loggerhead
+          # doesn't use it (Play Console says so), so remove it and turn off app events.
+          python3 - "$MANIFEST" "$CM_BUILD_DIR/src/socialLoginConfig.json" << 'PY'
+          import json, sys
+          path, cfg_path = sys.argv[1], sys.argv[2]
+          cfg = json.load(open(cfg_path))
+          if cfg.get("facebookAppId") and cfg.get("facebookClientToken"):
+              src = open(path).read()
+              if "xmlns:tools" not in src:
+                  src = src.replace('xmlns:android="http://schemas.android.com/apk/res/android"',
+                                    'xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools"', 1)
+              if "permission.AD_ID" not in src:
+                  src = src.replace("<application", '<uses-permission android:name="com.google.android.gms.permission.AD_ID" tools:node="remove" />\n    <application', 1)
+              if "AutoLogAppEventsEnabled" not in src:
+                  meta = ('<meta-data android:name="com.facebook.sdk.AutoLogAppEventsEnabled" android:value="false" />\n'
+                          '        <meta-data android:name="com.facebook.sdk.AdvertiserIDCollectionEnabled" android:value="false" />\n    ')
+                  src = src.replace("</application>", meta + "</application>", 1)
+              open(path, "w").write(src)
+              print("✅ Facebook sign-in: AD_ID removed, app events off")
+          PY
 
       - name: Set version in build.gradle
         script: |

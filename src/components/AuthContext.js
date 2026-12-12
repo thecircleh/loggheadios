@@ -11,6 +11,7 @@ import Cookies from "js-cookie";
 import axios from "axios";
 import { io } from "socket.io-client";
 import { disablePush } from "../utils/pushNotifications";
+import { socialSignOut } from "../utils/socialLogin";
 
 const getApiUrl = () => {
   const h = window.location.hostname;
@@ -232,6 +233,7 @@ export const AuthProvider = ({ children }) => {
 
   const removeToken = useCallback(() => {
     console.log("User logout initiated");
+    socialSignOut(); // Google / Facebook: show the account picker next time
     try {
       presenceSocketRef.current?.disconnect?.();
     } catch {}

@@ -5,6 +5,7 @@ import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import './login.css'; // reuse shared styles
 import SaleBanner from "./SaleBanner";
+import SocialSignInButtons from "./SocialSignInButtons";
 
 
 const getApiUrl = () => {
@@ -103,6 +104,15 @@ const Register = () => {
           <p className="login-subtext">Free to start. No credit card.</p>
 
           {error && <p className="login-error">{error}</p>}
+
+          <SocialSignInButtons
+            apiUrl={API_URL}
+            referralCode={referralCode}
+            onSignedIn={async ({ token, isNew }) => {
+              await setToken(token);
+              navigate(isNew ? '/profile' : '/');
+            }}
+          />
 
           <form onSubmit={handleSubmit} className="login-form">
             <label htmlFor="email">Email</label>

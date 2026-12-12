@@ -4,6 +4,7 @@ import { useNavigate, useLocation, Link } from 'react-router-dom';
 import axios from 'axios';
 import "./login.css";
 import SaleBanner from "./SaleBanner";
+import SocialSignInButtons from "./SocialSignInButtons";
 
 const getApiUrl = () => {
   const h = window.location.hostname;
@@ -95,6 +96,14 @@ const Login = () => {
           {successMessage && <p className="login-success">{successMessage}</p>}
           
           {error && <p className="login-error">{error}</p>}
+
+          <SocialSignInButtons
+            apiUrl={API_URL}
+            onSignedIn={async ({ token, isNew }) => {
+              await setToken(token);
+              navigate(isNew ? '/profile' : '/');
+            }}
+          />
 
           <form onSubmit={handleSubmit} className="login-form">
             <label htmlFor="email">Email</label>
