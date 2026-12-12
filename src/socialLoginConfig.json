@@ -1,7 +1,9 @@
 {
   "appleEnabled": false,
+  "appleServicesId": "",
   "googleWebClientId": "",
   "googleIosClientId": "",
+  "googleAndroidEnabled": false,
   "facebookAppId": "",
   "facebookClientToken": ""
 }

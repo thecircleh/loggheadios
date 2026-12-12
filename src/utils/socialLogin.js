@@ -1,4 +1,4 @@
-// Sign in with Apple / Google / Facebook in the iPhone and Android apps.
+// Sign in with Apple / Google / Facebook in the iPhone and Android apps (website: socialLoginWeb.js).
 // The provider's own sign-in sheet runs natively (@capgo/capacitor-social-login); the server
 // checks the token it hands back (POST /auth/social) and returns our usual Loggerhead token.
 //
@@ -20,7 +20,8 @@ export function availableProviders() {
   if (ios && !config.appleEnabled) return [];
   const out = [];
   if (ios) out.push('apple');
-  if (ios ? config.googleIosClientId : config.googleWebClientId) out.push('google');
+  // Android also needs its own OAuth client (package + Play signing SHA-1), hence its own switch.
+  if (ios ? config.googleIosClientId : (config.googleAndroidEnabled && config.googleWebClientId)) out.push('google');
   if (config.facebookAppId && config.facebookClientToken) out.push('facebook');
   return out;
 }
@@ -34,7 +35,7 @@ async function plugin() {
     if (ios && config.appleEnabled) opts.apple = { clientId: 'com.loggerheadstat.app', useProperTokenExchange: true };
     if (ios && config.googleIosClientId) {
       opts.google = { iOSClientId: config.googleIosClientId, mode: 'online' };
-    } else if (!ios && config.googleWebClientId) {
+    } else if (!ios && config.googleAndroidEnabled && config.googleWebClientId) {
       opts.google = { webClientId: config.googleWebClientId, mode: 'online' };
     }
     if (config.facebookAppId && config.facebookClientToken) {
@@ -86,8 +87,12 @@ export async function socialSignIn(provider, apiUrl, { referralCode } = {}) {
     if (r.idToken) body.idToken = r.idToken;
     else body.accessToken = r.accessToken?.token;
   }
-  if (!body.idToken && !body.accessToken) throw new Error('No sign-in token');
+  return exchangeForToken(apiUrl, body);
+}
 
+// Swap a provider's token for a Loggerhead token (apps and website). Resolves { token, isNew }.
+export async function exchangeForToken(apiUrl, body) {
+  if (!body?.idToken && !body?.accessToken) throw new Error('No sign-in token');
   const { data } = await axios.post(`${apiUrl}/auth/social`, body, { timeout: 20000 });
   if (!data?.token) throw new Error('No token received from server.');
   return { token: data.token, isNew: !!data.isNew };
@@ -95,7 +100,11 @@ export async function socialSignIn(provider, apiUrl, { referralCode } = {}) {
 
 // Sign out of the provider too, so the next sign-in shows the account picker again.
 export async function socialSignOut() {
-  if (!isNativeApp() || !initPromise) return;
+  if (!isNativeApp()) {
+    try { window.google?.accounts?.id?.disableAutoSelect(); } catch {}
+    return;
+  }
+  if (!initPromise) return;
   try {
     const SocialLogin = await plugin();
     for (const provider of availableProviders()) {
