@@ -89,7 +89,7 @@ const Toggle = ({ label, hint, on, busy, onChange }) => (
   </button>
 );
 
-const HomePage = ({ matchSettings, setMatchSettings, isMobile }) => {
+const HomePage = ({ matchSettings, setMatchSettings, currentMatchId, setCurrentMatchId, isMobile }) => {
   const navigate = useNavigate();
   const { user, token, hasPremium } = useAuth();
   const native = isNativeApp();
@@ -203,9 +203,55 @@ const HomePage = ({ matchSettings, setMatchSettings, isMobile }) => {
   }, [activeTeams, data]);
 
   const teams = showOlder ? [...currentTeams, ...olderTeams] : currentTeams;
-  const team = teams.includes(matchSettings?.teamName) ? matchSettings.teamName : teams[0] || '';
+  // A match being logged right now: still In Progress and saved in the last 12 hours. Its team
+  // stays put, so the chips below only change what Home shows (same rule as Rosters & Matches).
+  const loggingMatch = currentMatchId
+    ? (data?.matches || []).find((m) => String(m._id) === String(currentMatchId)
+      && m.status === 'In Progress'
+      && Date.now() - new Date(m.updatedAt || m.timestamp).getTime() < 12 * 3600 * 1000)
+    : null;
+  const [viewTeam, setViewTeam] = useState(null);
+  const team = activeTeams.includes(viewTeam) ? viewTeam
+    : activeTeams.includes(matchSettings?.teamName) ? matchSettings.teamName : teams[0] || '';
+  // Rosters & Matches follows the same team, so fill in the shared selection if there's none yet.
+  useEffect(() => {
+    if (team && !matchSettings?.teamName && typeof setMatchSettings === 'function') {
+      setMatchSettings((prev) => ({ ...(prev || {}), teamName: team }));
+    }
+  }, [team, matchSettings?.teamName, setMatchSettings]);
+  // An older team that's selected still shows as a chip, even with older teams hidden.
+  const chipTeams = team && !teams.includes(team) ? [...teams, team] : teams;
+
+  // Resume goes straight to the match, the same way Resume in Rosters & Matches does:
+  // make it the current match (the app then loads it) and open its logging screen.
+  // Someone else's match still goes to Rosters & Matches, which handles joining.
+  const isMine = (m) => String(m.userId) === String(user?.id || user?._id);
+  const openMatch = async (m) => {
+    if (!isMine(m) || typeof setCurrentMatchId !== 'function' || String(m.mode).toLowerCase() === 'collab') {
+      navigate(`/settings?open=inProcess&team=${encodeURIComponent(m.teamName)}`);
+      return;
+    }
+    const mode = (m.mode || 'Gameflow').toLowerCase();
+    if (mode === 'score') {
+      navigate(`/score?resume=${m._id}`);
+      return;
+    }
+    setCurrentMatchId(m._id);
+    if (user?.id && token) {
+      axios.put(`${API_URL}/api/users/${user.id}/match-id`, { currentMatchId: m._id },
+        { headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
+    }
+    if (mode === 'statbook') navigate('/stat-book');
+    else if (mode === 'gameflow' || mode === 'classic') navigate('/classic');
+    else navigate('/match-tracking');
+  };
 
   const pickTeam = (name) => {
+    if (loggingMatch && matchSettings?.teamName && name !== matchSettings.teamName) {
+      setViewTeam(name); // don't move the match being logged to another team
+      return;
+    }
+    setViewTeam(null);
     if (typeof setMatchSettings === 'function') {
       setMatchSettings((prev) => ({ ...(prev || {}), teamName: name }));
     }
@@ -334,14 +380,19 @@ const HomePage = ({ matchSettings, setMatchSettings, isMobile }) => {
                 {showOlder ? 'Hide older teams' : `Show older teams (${olderTeams.length})`}
               </button>
             )}
-            {teams.length > 1 && (
+            {chipTeams.length > 1 && (
               <div style={{ ...s.chipRow, clear: 'both' }}>
-                {teams.map((t) => (
+                {chipTeams.map((t) => (
                   <button key={t} type="button" onClick={() => pickTeam(t)}
                     style={{ ...s.chip, ...(t === team ? s.chipOn : {}) }}>
                     {teamLabel(t)}
                   </button>
                 ))}
+              </div>
+            )}
+            {loggingMatch && matchSettings?.teamName && team !== matchSettings.teamName && (
+              <div style={{ ...s.muted, marginBottom: 8 }}>
+                You're logging a match for {teamLabel(matchSettings.teamName)}. Picking a team here only changes what Home shows.
               </div>
             )}
             <div style={s.teamRow}>
@@ -375,7 +426,7 @@ const HomePage = ({ matchSettings, setMatchSettings, isMobile }) => {
               <span style={s.liveSets}>Set {m.currentSet || 1} · Sets {Number(m.ourSetsWon) || 0}–{Number(m.opponentSetsWon) || 0}</span>
             </div>
             <div style={s.muted}>{MODE_LABELS[m.mode] || 'Logging'} · updated {ago(m.updatedAt)}</div>
-            <button type="button" style={{ ...s.primaryBtn, marginTop: 10 }} onClick={() => navigate('/settings?open=inProcess')}>
+            <button type="button" style={{ ...s.primaryBtn, marginTop: 10 }} onClick={() => openMatch(m)}>
               {String(m.userId) === String(user?.id || user?._id) ? 'Resume logging →' : 'Open match →'}
             </button>
           </div>
@@ -389,7 +440,7 @@ const HomePage = ({ matchSettings, setMatchSettings, isMobile }) => {
               {teamLabel(myOpen.teamName)} vs {myOpen.opponentName || 'Opponent'} · Sets {Number(myOpen.ourSetsWon) || 0}–{Number(myOpen.opponentSetsWon) || 0}
             </div>
             <div style={s.muted}>{MODE_LABELS[myOpen.mode] || 'Match'} · {ago(myOpen.updatedAt || myOpen.timestamp)}</div>
-            <button type="button" style={{ ...s.secondaryBtn, marginTop: 10 }} onClick={() => navigate('/settings?open=inProcess')}>
+            <button type="button" style={{ ...s.secondaryBtn, marginTop: 10 }} onClick={() => openMatch(myOpen)}>
               Resume →
             </button>
           </div>
@@ -402,7 +453,7 @@ const HomePage = ({ matchSettings, setMatchSettings, isMobile }) => {
             {upcoming.length === 0 ? (
               <>
                 <div style={s.muted}>No matches scheduled. Add your tournament schedule and your helpers see it too.</div>
-                <button type="button" style={{ ...s.secondaryBtn, marginTop: 10 }} onClick={() => navigate('/settings?open=scheduled')}>
+                <button type="button" style={{ ...s.secondaryBtn, marginTop: 10 }} onClick={() => navigate(`/settings?open=scheduled&team=${encodeURIComponent(team)}`)}>
                   Schedule a match →
                 </button>
               </>
@@ -420,7 +471,7 @@ const HomePage = ({ matchSettings, setMatchSettings, isMobile }) => {
                     {upcoming.length > 4 ? ` and ${upcoming.length - 4} more` : ''}
                   </div>
                 )}
-                <button type="button" style={{ ...s.primaryBtn, marginTop: 10 }} onClick={() => navigate('/settings?open=scheduled')}>
+                <button type="button" style={{ ...s.primaryBtn, marginTop: 10 }} onClick={() => navigate(`/settings?open=scheduled&team=${encodeURIComponent(team)}`)}>
                   Start logging →
                 </button>
               </>

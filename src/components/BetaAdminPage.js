@@ -1029,6 +1029,7 @@ const handleSendEmails = async () => {
                   {(u.recentPlatforms || []).map((pl, i) => (
                     <span key={i} title={pl}>{pl === "ios" ? "🍎" : pl === "android" ? "🤖" : "🌐"}</span>
                   ))}
+                  {u.appVersion && <AppVersionTag u={u} />}
                   <span title={u.consentToEmails ? "Emails: opted in" : "Emails: not opted in"}>📧{u.consentToEmails ? "✅" : "❌"}</span>
                 </div>
               </div>
@@ -2210,6 +2211,7 @@ const handleSendEmails = async () => {
                             ))}
                           </div>
                         )}
+                        {u.appVersion && <div style={{ marginTop: 4 }}><AppVersionTag u={u} /></div>}
                       </td>
                       <td style={{ border: "1px solid #ccc", padding: 8 }}>{formatLastSeen(u.lastSeen)}</td>
                       <td style={{ border: "1px solid #ccc", padding: 8 }}>{getSubscriptionEndDate(u)}</td>
@@ -2488,5 +2490,16 @@ const handleSendEmails = async () => {
     </div>
   );
 };
+
+// App version the user last opened, e.g. "🍎 4.8.7"; hover for when.
+function AppVersionTag({ u }) {
+  const icon = u.appPlatform === "ios" ? "🍎" : u.appPlatform === "android" ? "🤖" : u.appPlatform === "web" ? "🌐" : "";
+  const seen = u.appVersionSeenAt ? ` · opened ${dayjs(u.appVersionSeenAt).format("YYYY-MM-DD HH:mm")}` : "";
+  return (
+    <span title={`App version ${u.appVersion}${seen}`} style={{ fontSize: 11, padding: "2px 6px", borderRadius: 99, background: "#EEF2FF", border: "1px solid #C7D2FE", color: "#3730A3", fontWeight: 700, whiteSpace: "nowrap" }}>
+      {icon} v{u.appVersion}
+    </span>
+  );
+}
 
 export default BetaAdminPage;

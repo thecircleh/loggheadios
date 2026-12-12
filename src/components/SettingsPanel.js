@@ -1082,6 +1082,16 @@ const canJoin = isOwner || hasPremium || canJoinAsNonPremium;
     await handleRecallBench(teamName);
   };
 
+  // ?team=<name> (from the home page's Resume / Up next buttons): show that team, so the match
+  // the user tapped is in Saved Matches without picking the team again.
+  const teamFromLink = useRef(new URLSearchParams(window.location.search).get('team'));
+  useEffect(() => {
+    const t = teamFromLink.current;
+    if (!t || !userTeams.includes(t)) return;
+    teamFromLink.current = null;
+    if (t !== selectedTeam) handleTeamSelect(t);
+  }, [userTeams]); // once, when the team list arrives
+
   const handleLiberoToggle = async (playerId) => {
     const player = benchPlayers.find((p) => p._id === playerId);
     if (!player) return;
@@ -1253,7 +1263,10 @@ const canJoin = isOwner || hasPremium || canJoinAsNonPremium;
     console.log(`📍 RESUME MATCH - match.mode from DB:`, match.mode, "normalized to:", mode);
     setTimeout(() => {
       console.log(`📍 Navigating to correct mode: ${mode}`);
-      if (mode === "statbook") {
+      if (mode === "score") {
+        // Score Only matches reopen on the Score Only page, not Match Tracking.
+        navigate(`/score?resume=${match._id}`, { replace: true });
+      } else if (mode === "statbook") {
         navigate("/stat-book", { replace: true });
       } else if (mode === "collab") {
         navigate("/stat-book?collab=true", { replace: true });

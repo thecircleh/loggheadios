@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from './AuthContext';
 import { getApiUrl } from '../utils/getApiUrl';
 import { useCameraScoreFeed, savedCameraCode, createCameraLink, cameraLinkStatus } from '../utils/cameraLink';
@@ -37,13 +38,75 @@ const isMatchOver = (cfg, ourSets, oppSets) => (cfg.playAllSets
 
 const vibrate = () => { try { navigator.vibrate?.(15); } catch {} };
 
+// A saved Score Only match from the server, back into this page's shape. Who served isn't
+// saved, so it starts with us serving (Switch serve fixes it).
+const fromMatch = (m) => {
+  const cfg = {
+    matchId: m._id,
+    teamName: m.teamName || 'Us',
+    opponentName: m.opponentName || 'Opponent',
+    totalSets: Number(m.totalSets) || 3,
+    points: Number(m.pointsNonDeciding) || 25,
+    decidingPoints: Number(m.pointsDeciding) || 15,
+    playAllSets: !!m.playAllSets,
+  };
+  const setScores = (m.setScores || []).map((x) => ({ setNumber: x.setNumber, ourScore: x.ourScore || 0, opponentScore: x.opponentScore || 0 }));
+  const game = {
+    set: Number(m.currentSet) || setScores.length + 1,
+    us: Number(m.ourScore) || 0,
+    them: Number(m.opponentScore) || 0,
+    ourSets: Number(m.ourSetsWon) || 0,
+    oppSets: Number(m.opponentSetsWon) || 0,
+    serving: 'our',
+    setFirstServe: 'our',
+    setScores,
+    done: m.status === 'Final',
+  };
+  return { cfg, game };
+};
+
 export default function ScoreOnlyPage() {
   const { token, user } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
   const saved = useMemo(load, []);
   const [cfg, setCfg] = useState(saved?.cfg || null); // { matchId, teamName, opponentName, totalSets, points, decidingPoints, playAllSets }
   const [game, setGame] = useState(saved?.game || null); // { set, us, them, ourSets, oppSets, serving, setFirstServe, setScores, done }
   const [history, setHistory] = useState(saved?.history || []);
   const [cameraCode, setCameraCode] = useState(() => savedCameraCode(saved?.cfg?.matchId));
+  const [resumeError, setResumeError] = useState('');
+
+  // Open a saved match (Resume in Saved Matches, or the list on the setup screen).
+  // If this phone already has that match, keep it: it also knows who's serving and the undo history.
+  const resumeMatch = useCallback(async (id) => {
+    setResumeError('');
+    if (cfg?.matchId === id && game) return;
+    const local = load();
+    if (local?.cfg?.matchId === id && local.game) {
+      setCfg(local.cfg); setGame(local.game); setHistory(local.history || []);
+      return;
+    }
+    try {
+      const { data } = await axios.get(`${API_URL}/api/matches/${id}`, auth(token));
+      if (!data?._id) throw new Error('missing');
+      const me = String(user?.id || user?._id || '');
+      if (me && data.userId && String(data.userId) !== me) {
+        setResumeError('Only the person who started this match can keep scoring it.');
+        return;
+      }
+      const next = fromMatch(data);
+      setCfg(next.cfg); setGame(next.game); setHistory([]);
+    } catch {
+      setResumeError("Couldn't open that match. Check your connection and try again.");
+    }
+  }, [cfg?.matchId, game, token, user]);
+
+  const resumeId = new URLSearchParams(location.search).get('resume');
+  useEffect(() => {
+    if (!resumeId || !token) return;
+    navigate('/score', { replace: true });
+    resumeMatch(resumeId);
+  }, [resumeId, token]); // only when a new ?resume= arrives
 
   // Keep the match on this phone so closing the app mid-set picks up where it left off.
   useEffect(() => { save(cfg && game ? { cfg, game, history } : null); }, [cfg, game, history]);
@@ -179,7 +242,9 @@ export default function ScoreOnlyPage() {
     return (
       <SetupForm
         token={token}
-        userId={user?.id}
+        userId={user?.id || user?._id}
+        resumeError={resumeError}
+        onResume={resumeMatch}
         onStart={(nextCfg, firstServe) => {
           setCfg(nextCfg);
           setHistory([]);
@@ -315,11 +380,13 @@ function TeamButton({ name, score, sets, serving, color, disabled, onClick }) {
   );
 }
 
-function SetupForm({ token, userId, onStart }) {
+function SetupForm({ token, userId, onStart, onResume, resumeError }) {
   const [teams, setTeams] = useState([]);
   const [form, setForm] = useState({ teamName: '', opponentName: '', totalSets: 3, points: 25, decidingPoints: 15, playAllSets: false, firstServe: 'our' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [unfinished, setUnfinished] = useState([]);
+  const [opening, setOpening] = useState(null);
 
   useEffect(() => {
     if (!token || !userId) return;
@@ -330,7 +397,22 @@ function SetupForm({ token, userId, onStart }) {
         setForm((f) => ({ ...f, teamName: f.teamName || list[0] || '' }));
       })
       .catch(() => {});
+    // Score Only matches this user started and never finished, newest first.
+    axios.get(`${API_URL}/api/matches/home`, auth(token))
+      .then(({ data }) => {
+        const list = (data?.matches || [])
+          .filter((m) => m.mode === 'Score' && m.status === 'In Progress' && String(m.userId) === String(userId))
+          .sort((a, b) => new Date(b.updatedAt || b.timestamp || 0) - new Date(a.updatedAt || a.timestamp || 0))
+          .slice(0, 5);
+        setUnfinished(list);
+      })
+      .catch(() => {});
   }, [token, userId]);
+
+  const pickUp = async (id) => {
+    setOpening(id);
+    try { await onResume(id); } finally { setOpening(null); }
+  };
 
   const set = (k, v) => { setForm((f) => ({ ...f, [k]: v })); setError(''); };
 
@@ -372,6 +454,31 @@ function SetupForm({ token, userId, onStart }) {
         Keep just the score, with big buttons and no stats. Made for feeding the live score to the
         phone that's filming or streaming the match.
       </p>
+      {resumeError && <div style={{ ...s.error, marginBottom: 12 }}>{resumeError}</div>}
+      {unfinished.length > 0 && (
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 14 }}>
+          <div style={{ fontWeight: 800 }}>Pick up where you left off</div>
+          {unfinished.map((m) => {
+            const when = new Date(m.updatedAt || m.timestamp || 0);
+            const sets = `${m.ourSetsWon || 0}–${m.opponentSetsWon || 0}`;
+            return (
+              <button
+                key={m._id} type="button" disabled={!!opening} onClick={() => pickUp(m._id)}
+                style={{ ...s.ctl, textAlign: 'left', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}
+              >
+                <span>
+                  <div>{m.teamName} vs {m.opponentName || 'Opponent'}</div>
+                  <div style={{ ...shared.muted, fontWeight: 500, fontSize: 13 }}>
+                    Set {m.currentSet || 1} · {m.ourScore || 0}–{m.opponentScore || 0} · sets {sets}
+                    {!Number.isNaN(when.getTime()) && when.getTime() > 0 ? ` · ${when.toLocaleDateString()}` : ''}
+                  </div>
+                </span>
+                <span style={{ color: '#15803D', whiteSpace: 'nowrap' }}>{opening === m._id ? 'Opening…' : 'Resume ›'}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <label style={s.label}>Your team</label>
         {teams.length ? (

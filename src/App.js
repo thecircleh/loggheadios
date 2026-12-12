@@ -99,7 +99,7 @@ const getApiUrl = () => {
 
 const API_URL = getApiUrl(); 
 // Shown next to the logo; keep in step with APP_VERSION in codemagic.yaml.
-const APP_VERSION = "4.8.7";
+const APP_VERSION = "4.8.7.1";
 const AUTO_SAVE_DELAY = 5000;
 const PERIODIC_SAVE_INTERVAL = 300000;
 
@@ -725,6 +725,18 @@ function AppContent({ matchSettings, setMatchSettings }) {
   const { enqueue: enqueueOffline, pendingCount: offlinePending, isOnline } =
     useOfflineActionQueue({ token, enabled: !!hasPremium });
   const navigate = useNavigate();
+
+  // Tell the server which app version this user is on (once per launch and sign-in), for Beta Admin.
+  const reportedVersionFor = useRef(null);
+  useEffect(() => {
+    const uid = user?.id || user?._id;
+    if (!token || !uid || reportedVersionFor.current === uid) return;
+    reportedVersionFor.current = uid;
+    const cap = window.Capacitor;
+    const platform = cap?.isNativePlatform?.() ? (cap.getPlatform?.() === 'ios' ? 'ios' : 'android') : 'web';
+    axios.post(`${API_URL}/api/users/app-version`, { version: APP_VERSION, platform },
+      { headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
+  }, [token, user?.id, user?._id]);
 
   // Microsoft Clarity: website only, started after the first render (see utils/clarity.js).
   useEffect(() => {
@@ -5505,7 +5517,7 @@ if (location.pathname === "/match-tracking") {
               path="/" 
               element={
                 <PrivateRoute>
-                  <HomePage matchSettings={matchSettings} setMatchSettings={setMatchSettings} isMobile={isMobile} />
+                  <HomePage matchSettings={matchSettings} setMatchSettings={setMatchSettings} currentMatchId={currentMatchId} setCurrentMatchId={setCurrentMatchId} isMobile={isMobile} />
                 </PrivateRoute>
               } 
             />
