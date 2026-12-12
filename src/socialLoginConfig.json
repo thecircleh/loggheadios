@@ -1,6 +1,6 @@
 {
   "appleEnabled": false,
-  "appleServicesId": "",
+  "appleServicesId": "com.loggerheadstat.app.web",
   "googleWebClientId": "",
   "googleIosClientId": "",
   "googleAndroidEnabled": false,
