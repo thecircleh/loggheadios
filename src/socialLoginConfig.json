@@ -5,5 +5,6 @@
   "googleIosClientId": "113270070102-vclolakvmu5a1e5au6bb6g0j5n6stvtr.apps.googleusercontent.com",
   "googleAndroidEnabled": true,
   "facebookAppId": "4635514490057562",
-  "facebookClientToken": "58cc978ed527c898f12eeae83460af00"
+  "facebookClientToken": "58cc978ed527c898f12eeae83460af00",
+  "facebookComingSoon": false
 }

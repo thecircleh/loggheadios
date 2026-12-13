@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { availableProviders, socialSignIn, isNativeApp, exchangeForToken } from '../utils/socialLogin';
+import config from '../socialLoginConfig.json';
 import {
   webProviders, prepareWebProviders, renderGoogleButton, appleWebSignIn, facebookWebSignIn,
 } from '../utils/socialLoginWeb';
@@ -14,6 +15,12 @@ const LABELS = {
 };
 // The website can't rely on the Apple logo character, so it uses Apple's wording without it.
 const WEB_ICONS = { apple: '' };
+// While Meta reviews Facebook Login, the button looks faded with a "Coming soon" tag but still
+// works (it signs in people Meta already allows). ?fb=1 in the page address shows it normally.
+const facebookSoon = () => {
+  if (!config.facebookComingSoon) return false;
+  try { return !new URLSearchParams(window.location.search).has('fb'); } catch { return true; }
+};
 
 export default function SocialSignInButtons({ apiUrl, onSignedIn, referralCode }) {
   const native = isNativeApp();
@@ -90,7 +97,11 @@ export default function SocialSignInButtons({ apiUrl, onSignedIn, referralCode }
           type="button"
           disabled={!!busy}
           onClick={() => tap(p)}
-          style={{ ...s.btn, ...LABELS[p].style, opacity: busy && busy !== p ? 0.6 : 1 }}
+          style={{
+            ...s.btn, ...LABELS[p].style,
+            ...(p === 'facebook' && facebookSoon() ? s.soon : {}),
+            opacity: busy && busy !== p ? 0.6 : 1,
+          }}
         >
           {(native ? LABELS[p].icon : WEB_ICONS[p] ?? LABELS[p].icon) && (
             <span style={{ ...s.icon, ...(p === 'google' ? s.googleIcon : {}) }} aria-hidden="true">
@@ -98,6 +109,7 @@ export default function SocialSignInButtons({ apiUrl, onSignedIn, referralCode }
             </span>
           )}
           <span>{busy === p ? 'Signing in…' : LABELS[p].text}</span>
+          {p === 'facebook' && facebookSoon() && <span style={s.soonPill}>Coming soon</span>}
         </button>
       )))}
       {busy === 'google' && !native && <div style={{ textAlign: 'center', fontSize: 14, color: '#555' }}>Signing in…</div>}
@@ -115,6 +127,11 @@ const s = {
   },
   icon: { fontSize: 19, fontWeight: 800, width: 20, textAlign: 'center', lineHeight: 1 },
   googleIcon: { color: '#4285F4', fontFamily: 'Arial, sans-serif' },
+  soon: { background: '#8BAFE8', border: '1px solid #8BAFE8' },
+  soonPill: {
+    fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.4,
+    background: '#fff', color: '#1877F2', borderRadius: 10, padding: '2px 8px',
+  },
   or: { display: 'flex', alignItems: 'center', gap: 10, color: '#888', fontSize: 13, marginTop: 6 },
   line: { flex: 1, height: 1, background: '#ddd' },
 };
