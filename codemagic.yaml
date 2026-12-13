@@ -523,9 +523,21 @@ workflows:
                   src = src.replace("<application", '<uses-permission android:name="com.google.android.gms.permission.AD_ID" tools:node="remove" />\n    <application', 1)
               if "AutoLogAppEventsEnabled" not in src:
                   meta = ('<meta-data android:name="com.facebook.sdk.AutoLogAppEventsEnabled" android:value="false" />\n'
-                          '        <meta-data android:name="com.facebook.sdk.AdvertiserIDCollectionEnabled" android:value="false" />\n    ')
+                          '        <meta-data android:name="com.facebook.sdk.AdvertiserIDCollectionEnabled" android:value="false" />\n'
+                          '        <meta-data android:name="com.facebook.sdk.ApplicationId" android:value="@string/facebook_app_id" />\n'
+                          '        <meta-data android:name="com.facebook.sdk.ClientToken" android:value="@string/facebook_client_token" />\n    ')
                   src = src.replace("</application>", meta + "</application>", 1)
               open(path, "w").write(src)
+              # The Facebook SDK reads the app ID and client token at startup from string resources.
+              import os
+              strings = os.path.join(os.path.dirname(path), "res", "values", "strings.xml")
+              s = open(strings).read()
+              if "facebook_app_id" not in s:
+                  s = s.replace("</resources>",
+                      '    <string name="facebook_app_id">%s</string>\n'
+                      '    <string name="facebook_client_token">%s</string>\n</resources>'
+                      % (cfg["facebookAppId"], cfg["facebookClientToken"]), 1)
+                  open(strings, "w").write(s)
               print("✅ Facebook sign-in: AD_ID removed, app events off")
           PY
 

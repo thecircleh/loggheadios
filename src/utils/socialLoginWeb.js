@@ -60,7 +60,7 @@ const setup = {
     await new Promise((resolve, reject) => {
       if (window.FB) return resolve();
       window.fbAsyncInit = () => {
-        window.FB.init({ appId: config.facebookAppId, version: 'v21.0', cookie: false, xfbml: false });
+        window.FB.init({ appId: config.facebookAppId, version: 'v27.0', cookie: false, xfbml: false });
         resolve();
       };
       loadScript('https://connect.facebook.net/en_US/sdk.js').catch(reject);
