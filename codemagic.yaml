@@ -24,6 +24,9 @@ workflows:
         BUNDLE_ID: "com.loggerheadstat.app"
         REACT_APP_API_URL: "https://api.loggerhead.app"
         APP_VERSION: "5.0"
+        # "true" also builds a zipped iPhone Simulator app (artifact Loggerhead-simulator.zip) for
+        # Meta's Facebook Login App Review. Turn off once Meta has approved; it adds build time.
+        SIMULATOR_BUILD: "true"
       node: v22.0.0
       # Pinned: "latest" moved to Xcode 27.2 and 4.8.0 wouldn't launch. 26.6 built 4.7.x fine.
       # HaishinKit (live streaming) needs Xcode 26+. Change only after testing a build on a device.
@@ -349,8 +352,43 @@ workflows:
             -exportOptionsPlist /Users/builder/export_options.plist \
             -exportPath build/ios/ipa
 
+      - name: Simulator build for Meta App Review (optional)
+        script: |
+          # Unsigned Simulator app for reviewers. Never fails the release: TestFlight upload goes ahead.
+          if [ "$SIMULATOR_BUILD" != "true" ]; then echo "Skipped (SIMULATOR_BUILD is not true)"; exit 0; fi
+          cd $CM_BUILD_DIR/ios/App
+          sim_build() {
+            xcodebuild \
+              -project "$XCODE_PROJECT" \
+              -scheme "$XCODE_SCHEME" \
+              -configuration Release \
+              -sdk iphonesimulator \
+              -destination "generic/platform=iOS Simulator" \
+              -derivedDataPath build/sim \
+              MARKETING_VERSION=$APP_VERSION \
+              CURRENT_PROJECT_VERSION=$BUILD_NUMBER \
+              CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" PROVISIONING_PROFILE_SPECIFIER="" CODE_SIGN_ENTITLEMENTS="" \
+              "$@" build
+          }
+          # Both Apple Silicon and Intel Macs if every library allows it, else Apple Silicon only.
+          if sim_build ONLY_ACTIVE_ARCH=NO ARCHS="arm64 x86_64"; then
+            echo "✅ Simulator app (arm64 + x86_64)"
+          elif sim_build ONLY_ACTIVE_ARCH=NO ARCHS=arm64; then
+            echo "✅ Simulator app (arm64 only: needs an Apple Silicon Mac)"
+          else
+            echo "⚠️ Simulator build failed; the TestFlight build is unaffected"; exit 0
+          fi
+          APP_PATH=$(find build/sim/Build/Products -maxdepth 2 -name "App.app" -path "*iphonesimulator*" | head -1)
+          if [ -n "$APP_PATH" ] && ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" build/Loggerhead-simulator.zip; then
+            echo "✅ build/Loggerhead-simulator.zip ($(du -h build/Loggerhead-simulator.zip | cut -f1))"
+          else
+            echo "⚠️ Simulator App.app not found; the TestFlight build is unaffected"
+          fi
+
     artifacts:
       - $CM_BUILD_DIR/ios/App/build/ios/ipa/*.ipa
+      - $CM_BUILD_DIR/ios/App/build/Loggerhead-simulator.zip
       - /tmp/xcodebuild_logs/*.log
 
     publishing:
