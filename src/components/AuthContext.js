@@ -64,6 +64,8 @@ export const AuthProvider = ({ children }) => {
     role: data.role || "user",
     tester: data.tester === true,
     volleyballRole: data.volleyballRole || null,
+    country: data.country || "",
+    state: data.state || "",
     coachCornerFreeDrillsUsed: data.coachCornerFreeDrillsUsed || 0,
     consentToEmails: !!data.consentToEmails,
   };

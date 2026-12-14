@@ -101,7 +101,7 @@ const Login = () => {
             apiUrl={API_URL}
             onSignedIn={async ({ token, isNew }) => {
               await setToken(token);
-              navigate(isNew ? '/profile' : '/');
+              navigate(isNew ? '/profile?section=account&welcome=1' : '/');
             }}
           />
 

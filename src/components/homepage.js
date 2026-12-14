@@ -358,6 +358,14 @@ const HomePage = ({ matchSettings, setMatchSettings, currentMatchId, setCurrentM
         {user && <PushPrompt kind="home" />}
         {user && <SubscribeSurvey />}
 
+        {/* Role or location missing (most sign-ups since Profile became a menu skipped them) */}
+        {user && !loading && (!['parent', 'player', 'coach', 'other'].includes(user.volleyballRole) || !user.country) && (
+          <button type="button" style={{ ...s.card, ...s.aboutNudge }} onClick={() => navigate('/profile?section=account&welcome=1')}>
+            <strong>📍 Add your role and location</strong>
+            <span style={{ color: '#334155', fontSize: 14 }}>Takes 10 seconds, and helps us show you the right teams and tips.</span>
+          </button>
+        )}
+
         {/* No team yet: the one setup step */}
         {user && activeTeams.length === 0 && !loading && (
           <div style={{ ...s.card, border: '2px solid #2563EB' }}>
@@ -685,6 +693,10 @@ const styles = (isMobile) => ({
   card: {
     background: '#fff', borderRadius: 16, padding: isMobile ? 14 : 18, marginBottom: 12,
     boxShadow: '0 2px 10px rgba(0,0,0,0.06)',
+  },
+  aboutNudge: {
+    display: 'flex', flexDirection: 'column', gap: 2, width: '100%', textAlign: 'left', cursor: 'pointer',
+    border: '2px solid #2563EB', background: '#EFF6FF', color: '#1E3A8A', font: 'inherit',
   },
   cardTitle: { fontSize: 16, fontWeight: 800, color: '#111', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 8 },
   muted: { fontSize: 13, color: '#8E8E93' },

@@ -79,7 +79,7 @@ const Register = () => {
       });
 
       await setToken(response.data.token);
-      navigate('/profile');
+      navigate('/profile?section=account&welcome=1');
     } catch (err) {
       const message = err.response?.data?.message || 'Registration failed';
       if (err.response?.status === 403) {
@@ -110,7 +110,7 @@ const Register = () => {
             referralCode={referralCode}
             onSignedIn={async ({ token, isNew }) => {
               await setToken(token);
-              navigate(isNew ? '/profile' : '/');
+              navigate(isNew ? '/profile?section=account&welcome=1' : '/');
             }}
           />
 

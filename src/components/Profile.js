@@ -22,6 +22,8 @@ const getApiUrl = () => {
 const API_URL = getApiUrl();
 
 // Profile screens, in menu order. Keys are the ?section= values.
+const ROLE_LABELS = { parent: "Parent", player: "Player", coach: "Coach", other: "Other" };
+
 const SECTION_TITLES = {
   players: "My Players",
   subscription: "Subscription",
@@ -42,6 +44,8 @@ const Profile = ({ setCurrentMatchId, isNative }) => {
   // Links such as /profile?section=subscription (Stripe return, website, sale banners) open that screen.
   const requestedSection = new URLSearchParams(location.search).get("section") || "";
   const section = SECTION_TITLES[requestedSection] ? requestedSection : "";
+  // New accounts land here (Register / first social sign-in): ask for role and location first.
+  const welcome = section === "account" && new URLSearchParams(location.search).get("welcome") === "1";
   const openSection = (id) => navigate(`/profile?section=${id}`);
   const backToMenu = () => navigate("/profile");
   // New screen: start at the top and clear the last screen's message (a checkout return keeps its own).
@@ -249,8 +253,10 @@ const Profile = ({ setCurrentMatchId, isNative }) => {
         withCredentials: true,
       });
       setSaveStatus("Saved ✓");
-      // Home shows "Start here: add your team" until the account has a team; keep it current.
-      if ((payload.teams || []).length !== (user.teams || []).length) refreshUser();
+      // Home shows "Start here: add your team" until the account has a team, and a nudge until
+      // role and location are set; keep both current.
+      if ((payload.teams || []).length !== (user.teams || []).length
+        || payload.volleyballRole !== user.volleyballRole || payload.country !== (user.country || "")) refreshUser();
       setTimeout(() => setSaveStatus(""), 1500);
     } catch (err) {
       console.error("Auto-save failed:", err);
@@ -472,6 +478,11 @@ const Profile = ({ setCurrentMatchId, isNative }) => {
     setUpdating(true);
     setMessage("");
 
+    if (welcome && !ROLE_LABELS[profile.volleyballRole]) {
+      showMessage("Please pick your volleyball role.", "error");
+      setUpdating(false);
+      return;
+    }
     if (!profile.country) {
       showMessage("Please select a country.", "error");
       setUpdating(false);
@@ -497,6 +508,11 @@ const Profile = ({ setCurrentMatchId, isNative }) => {
           withCredentials: true,
         }
       );
+      if (welcome) {
+        refreshUser();
+        navigate("/");
+        return;
+      }
       showMessage("Profile updated!");
     } catch (err) {
       showMessage(
@@ -539,7 +555,7 @@ const Profile = ({ setCurrentMatchId, isNative }) => {
         ? "🎁 Premium (gift)"
         : "💎 Premium";
   const availableCodes = myCodes.filter((c) => c.status === "available").length;
-  const ROLE_LABELS = { parent: "Parent", player: "Player", coach: "Coach", other: "Other" };
+  const needsAbout = !ROLE_LABELS[profile.volleyballRole] || !profile.country;
 
   const menuRow = (id, icon, label, hint) => (
     <button type="button" key={id} className="profile-menu-row" onClick={() => openSection(id)}>
@@ -580,10 +596,17 @@ const Profile = ({ setCurrentMatchId, isNative }) => {
           <div className="profile-hero">
             <div className="profile-hero-name">{profile.displayName || profile.email || "Your profile"}</div>
             <div className="profile-hero-meta">
-              <span>{ROLE_LABELS[profile.volleyballRole] || "Parent"}</span>
+              <span>{ROLE_LABELS[profile.volleyballRole] || "Role not set"}</span>
               <span className={`profile-plan-badge${hasPremium ? " premium" : ""}`}>{planBadge}</span>
             </div>
           </div>
+
+          {needsAbout && (
+            <button type="button" className="profile-about-nudge" onClick={() => openSection("account")}>
+              <strong>📍 Add your role and location</strong>
+              <span>Takes 10 seconds, and helps us show you the right teams and tips.</span>
+            </button>
+          )}
 
           <div className="profile-menu-group">
             {menuRow("players", "🙋", "My Players", hasPremium ? (claimedPlayers.length ? `${claimedPlayers.length} claimed` : "Claim your player") : "💎 Premium")}
@@ -617,6 +640,15 @@ const Profile = ({ setCurrentMatchId, isNative }) => {
       {/* ── Account & Location ── */}
       {section === "account" && (
         <form onSubmit={handleSubmit} className="profile-form">
+        {welcome && (
+          <div className="card profile-welcome">
+            <p className="card-title">👋 Welcome to Loggerhead!</p>
+            <p style={{ margin: 0 }}>
+              Tell us your volleyball role and where you play, then tap <strong>Continue</strong>. It helps us show
+              you the right teams, rosters and tips.
+            </p>
+          </div>
+        )}
         {/* ── Account ── */}
         <div className="card">
           <p className="card-title">Account</p>
@@ -721,7 +753,7 @@ const Profile = ({ setCurrentMatchId, isNative }) => {
         </div>
 
         <button type="submit" className="primary-button" disabled={updating}>
-          {updating ? "Saving…" : "Save Profile"}
+          {updating ? "Saving…" : welcome ? "Continue →" : "Save Profile"}
         </button>
         </form>
       )}
