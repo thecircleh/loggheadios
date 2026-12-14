@@ -5,7 +5,9 @@ import { FirebaseMessaging as fm } from '@capacitor-firebase/messaging';
 import { getApiUrl } from './getApiUrl';
 
 const API_URL = getApiUrl();
-const TOKEN_KEY = 'lh_push_token';
+// Survives sign-out on purpose (AuthContext keeps it): notifications stay on for this phone and
+// move to whoever signs in next, like other apps. Only the Profile switch turns them off.
+export const TOKEN_KEY = 'lh_push_token';
 const auth = (token) => ({ headers: { Authorization: `Bearer ${token}` }, timeout: 15000 });
 
 // Never leave the button spinning: fail with a message the settings card can show.
@@ -61,7 +63,21 @@ export async function enablePush(authToken) {
   return 'granted';
 }
 
-// Turn notifications off for this device (also used on logout).
+// Signing out: stop sending this account's notifications to this phone, but keep the phone
+// opted in. The next sign-in (initPush) registers it to that account. Waits at most 2s.
+let detaching = false; // a 401 from this call re-runs sign-out; don't loop
+export async function detachPushFromAccount(authToken) {
+  const t = savedToken();
+  if (!isPushSupported() || !t || !authToken || detaching) return;
+  detaching = true;
+  await withTimeout(
+    axios.delete(`${API_URL}/api/push/devices`, { ...auth(authToken), data: { token: t } }),
+    2000, 'timeout'
+  ).catch(() => {});
+  detaching = false;
+}
+
+// Turn notifications off for this device (the Profile switch).
 export async function disablePush(authToken) {
   const t = savedToken();
   saveToken(null);

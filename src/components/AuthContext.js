@@ -10,7 +10,7 @@ import React, {
 import Cookies from "js-cookie";
 import axios from "axios";
 import { io } from "socket.io-client";
-import { disablePush } from "../utils/pushNotifications";
+import { detachPushFromAccount, TOKEN_KEY as PUSH_TOKEN_KEY } from "../utils/pushNotifications";
 import { socialSignOut } from "../utils/socialLogin";
 
 const getApiUrl = () => {
@@ -136,8 +136,10 @@ export const AuthProvider = ({ children }) => {
   }, [token]);
 
   const clearAllUserData = useCallback(async () => {
-    // Stop push notifications for this account on this device (shared family phones).
-    disablePush(token).catch(() => {});
+    // Stop this account's notifications on this phone; the phone stays opted in, so they come
+    // back for whoever signs in next (see utils/pushNotifications.js).
+    const pushToken = localStorage.getItem(PUSH_TOKEN_KEY);
+    await detachPushFromAccount(token);
     if (token) {
       try {
         await axios.post(
@@ -182,6 +184,7 @@ export const AuthProvider = ({ children }) => {
 
     localStorage.clear();
     sessionStorage.clear();
+    if (pushToken) localStorage.setItem(PUSH_TOKEN_KEY, pushToken);
 
     setToken(null);
     setUser(null);
