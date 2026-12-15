@@ -103,6 +103,7 @@ export default function ClassicContainer({
   onOurPoint,
   onOpponentPoint,
   updatePlayersOnCourt,
+  resetScoreboard,
 }) {
   const { user, token, isSubscriber } = useAuth();
   const [currentMatchAge, setCurrentMatchAge] = useState(0);
@@ -158,8 +159,8 @@ const isCompatibleMatch =
         setOpponentName(config.opponentName);
       }
 
-      // Reset scores for new match (these are handled by parent state in App.js)
-      // The parent component manages these, so we don't set them here
+      // New match: 0-0, no sets won (the scores live in App.js)
+      if (resetScoreboard) resetScoreboard();
 
       // Clear action logs for new match
       if (setActionLog) setActionLog([]);
@@ -182,7 +183,8 @@ const isCompatibleMatch =
     setActionLog,
     setSubstitutionLog,
     setAllowedLiberoSubTarget,
-    setSlot5TargetId
+    setSlot5TargetId,
+    resetScoreboard
   ]);
 
   /**

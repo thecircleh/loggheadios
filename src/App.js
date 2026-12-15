@@ -99,7 +99,7 @@ const getApiUrl = () => {
 
 const API_URL = getApiUrl(); 
 // Shown next to the logo; keep in step with APP_VERSION in codemagic.yaml.
-const APP_VERSION = "5.0.1";
+const APP_VERSION = "5.0.2";
 const AUTO_SAVE_DELAY = 5000;
 const PERIODIC_SAVE_INTERVAL = 300000;
 
@@ -1017,6 +1017,17 @@ const resetMatchStateOnly = useCallback(() => {
     currentSet: 1,
   }));
 }, [matchSettings?.beachMode]);
+
+// A new match starts at 0-0 with no sets won. The logging pages call this when they start
+// one, so a score left over from the previous match (another mode, or Score Only) never
+// carries into it.
+const resetScoreboard = useCallback(() => {
+  setOurScore(0);
+  setOpponentScore(0);
+  setOurSetsWon(0);
+  setOpponentSetsWon(0);
+  setRallyLog([]);
+}, []);
 
 const getLoggerheadModeFromPath = useCallback((pathname) => {
   if (pathname === "/stat-book" || pathname === "/express") return "statbook";
@@ -5598,6 +5609,7 @@ if (location.pathname === "/match-tracking") {
     <PrivateRoute>
       <ClassicContainer
         // Match state
+        resetScoreboard={resetScoreboard}
         currentMatchId={currentMatchId}
         setCurrentMatchId={setCurrentMatchId}
         matchSettings={matchSettings}
@@ -5702,6 +5714,7 @@ if (location.pathname === "/match-tracking") {
       requireAssignmentCheck={false}
     >
       <MatchTrackingContainer
+        resetScoreboard={resetScoreboard}
         currentMatchId={currentMatchId}
         setCurrentMatchId={setCurrentMatchId}
         matchSettings={matchSettings}
@@ -5797,6 +5810,7 @@ if (location.pathname === "/match-tracking") {
 >
     <StatBookContainer
       // Match state
+      resetScoreboard={resetScoreboard}
       currentMatchId={currentMatchId}
       setCurrentMatchId={setCurrentMatchId}
       match={matchSettings}

@@ -75,6 +75,7 @@ export default function StatBookContainer({
   isMatchOwner,
   setOurScore,
   setOpponentScore,
+  resetScoreboard,
 }) {
   const { user, token } = useAuth();
   const [currentMatchAge, setCurrentMatchAge] = useState(0);
@@ -135,9 +136,12 @@ const isCompatibleMatch =
         });
       }
 
-      // Reset scores for new match
-      if (setOurScore) setOurScore(0);
-      if (setOpponentScore) setOpponentScore(0);
+      // Reset scores for new match (sets won too)
+      if (resetScoreboard) resetScoreboard();
+      else {
+        if (setOurScore) setOurScore(0);
+        if (setOpponentScore) setOpponentScore(0);
+      }
 
       // Clear action log and rally log for new match
       if (setActionLog) setActionLog([]);
@@ -148,7 +152,7 @@ const isCompatibleMatch =
       console.error('❌ StatBook: Failed to initialize new match:', error);
       alert('Failed to load match data. Please try again.');
     }
-  }, [token, setCurrentMatchId, setMatch, setMatchSettings, setOurScore, setOpponentScore, setActionLog, setRallyLog]);
+  }, [token, setCurrentMatchId, setMatch, setMatchSettings, setOurScore, setOpponentScore, setActionLog, setRallyLog, resetScoreboard]);
 
   /**
    * Handle resuming an existing Stat Book match

@@ -3,6 +3,7 @@ import axios from 'axios';
 import { useAuth } from './AuthContext';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { REPORT_TYPES, reportTypeFor, roleSummary, buildPositionReport, positionReportPDF, positionReportCSV, reportFileName } from '../utils/positionReport';
 import AdCourtBottom from './AdCourtBottom';
 import { Link } from 'react-router-dom';
 import { useSearchParams } from 'react-router-dom';
@@ -24,8 +25,10 @@ const savePDF = async (doc, filename, isNative) => {
       });
       await Share.share({ title: filename, url: fileUri.uri });
     } catch (err) {
+      // Closing the share sheet without picking anything isn't an error.
+      if (/cancel/i.test(err?.message || '')) return;
       console.error('PDF share failed:', err);
-      doc.save(filename);
+      alert("Couldn't open the share sheet for this PDF. Please try again.");
     }
   } else {
     doc.save(filename);
@@ -42,7 +45,9 @@ const saveFile = async (content, filename, mimeType, isNative) => {
       const fileUri = await Filesystem.getUri({ directory: Directory.Cache, path: filename });
       await Share.share({ title: filename, url: fileUri.uri });
     } catch (err) {
+      if (/cancel/i.test(err?.message || '')) return;
       console.error('File share failed:', err);
+      alert("Couldn't open the share sheet for this file. Please try again.");
     }
   } else {
     const blob = new Blob([content], { type: mimeType });
@@ -105,6 +110,14 @@ const PlayerStatsPage = ({ currentMatchId: propMatchId, teamName: propTeamName, 
   const [aiInsights, setAiInsights] = useState("");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [tone, setTone] = useState("Jovial and flamboyant yet comical");
+  // Premium position reports
+  const [beachTeams, setBeachTeams] = useState([]);
+  const [showPositionReport, setShowPositionReport] = useState(false);
+  const [reportPlayerId, setReportPlayerId] = useState("");
+  const [reportTypeChoice, setReportTypeChoice] = useState("auto");
+  const [reportBusy, setReportBusy] = useState(false);
+  const [reportOnlyRole, setReportOnlyRole] = useState(true);
+  const [reportShowAll, setReportShowAll] = useState(false);
  
 const toneOptions = [
     "Jovial and flamboyant yet comical",
@@ -183,6 +196,7 @@ const toneOptions = [
 
       const fetchedTeams = res.data.teams || [];
       setTeams(fetchedTeams);
+      setBeachTeams(res.data.beachTeams || []);
 
       const params = new URLSearchParams(window.location.search);
       const teamParam = params.get("team");
@@ -1796,6 +1810,84 @@ const formatAiInsightsAsNarrative = (parsedJson) => {
   );
 };
  
+  // ── Position reports (Premium) ───────────────────────────────────────────────
+  // One player's stats, laid out for their position, for the matches currently selected.
+  const reportPlayers = players
+    .filter((p) => hasAnyStats(p))
+    .sort((a, b) => (Number(a.number) || 0) - (Number(b.number) || 0));
+  const reportPlayer = reportPlayers.find((p) => p._id === reportPlayerId) || reportPlayers[0] || null;
+  const reportIsBeach =
+    beachTeams.includes(selectedTeam) ||
+    matches.some((m) => getRelevantMatchIds().includes(m._id) && m.beachMode);
+  // Players don't always play their roster position, so default to the role their
+  // match stats show they played most (by sets), not the roster label.
+  const reportRoles = reportPlayer ? roleSummary(reportPlayer, getRelevantMatchIds(), reportIsBeach, matches) : null;
+  const reportAutoType =
+    reportRoles?.mostPlayed || (reportPlayer ? reportTypeFor(reportPlayer, getStats(reportPlayer), reportIsBeach) : "pin");
+  const reportType = reportTypeChoice === "auto" ? reportAutoType : reportTypeChoice;
+  const reportRoleMatches = reportRoles?.counts?.[reportType]?.matches || 0;
+  const reportRolesText = reportRoles && reportRoles.total && !reportIsBeach
+    ? Object.entries(reportRoles.counts)
+        .sort((a, b) => b[1].matches - a[1].matches)
+        .map(([role, c]) => `${REPORT_TYPES[role].short} ${c.matches}`)
+        .join(" · ")
+    : "";
+  // Only worth offering when the player switched roles and played this one at least once.
+  const reportCanFilterRole = !!reportRoles?.mixed && reportRoleMatches > 0;
+
+  const reportScopeLabel = () => {
+    if (selectedMatchId !== "all") {
+      const m = matches.find((x) => x._id === selectedMatchId);
+      return `vs ${m?.opponentName || "Unknown"}`;
+    }
+    if (selectedEventName !== "all") return selectedEventName || "Event";
+    return "All matches";
+  };
+
+  const buildReportNow = () => (reportPlayer ? buildPositionReport({
+    player: reportPlayer,
+    type: reportType,
+    matches,
+    matchIds: getRelevantMatchIds(),
+    teamName: selectedTeam,
+    scopeLabel: reportScopeLabel(),
+    isBeach: reportIsBeach,
+    onlyThisRole: reportCanFilterRole && reportOnlyRole,
+  }) : null);
+  // Shown on the page while the panel is open (same numbers as the download).
+  const reportPreview = hasPremium && showPositionReport ? buildReportNow() : null;
+
+  const downloadPositionReport = async (format) => {
+    if (!reportPlayer || reportBusy) return;
+    setReportBusy(true);
+    try {
+      const report = buildReportNow();
+      if (!report.hasData) {
+        alert(`No stats for ${reportPlayer.name} in the selected matches.`);
+        return;
+      }
+      if (format === "pdf") {
+        const doc = await positionReportPDF(report);
+        await savePDF(doc, reportFileName(report, "pdf"), isNative);
+      } else {
+        await saveFile(positionReportCSV(report), reportFileName(report, "csv"), "text/csv", isNative);
+      }
+    } catch (err) {
+      console.error("Position report failed:", err);
+      alert("Couldn't build the report. Please try again.");
+    } finally {
+      setReportBusy(false);
+    }
+  };
+
+  const REPORT_BLURBS = {
+    pin: "Attack volume and efficiency, shot selection, plus passing and defense to show they can stay on the floor.",
+    middle: "Hitting efficiency, block production and points per set.",
+    setter: "Assists, distribution by target with a spread score (is the offense predictable?), serving and defense.",
+    backrow: "Reception volume, pass quality with grade breakdowns, digging and serving, with every grade defined.",
+    beach: "Serving, passing, attacking efficiency, blocks and digs, and results by opponent. Kept separate from indoor numbers.",
+  };
+
   const exportCSV = async () => {
     const match = matches.find(m => m._id === selectedMatchId);
     const isAllMatches = selectedMatchId === 'all';
@@ -3763,8 +3855,157 @@ const handleSaveInsights = async () => {
   </button>
         <button onClick={exportCSV} style={{ marginRight: 12, padding: "8px 16px", background: "#34C759", color: "white", border: "none", borderRadius: 6 }}>Export CSV</button>
          <button onClick={exportMaxPreps} style={{ marginRight: 12, padding: "8px 16px", background: "#FF6B35", color: "white", border: "none", borderRadius: 6 }}>Export MaxPreps</button>
+        {hasPremium ? (
+          <button
+            onClick={() => setShowPositionReport((v) => !v)}
+            style={{ marginRight: 12, padding: "8px 16px", background: "#2E7D32", color: "white", border: "none", borderRadius: 6 }}
+          >
+            🎯 Position Report
+          </button>
+        ) : (
+          <Link
+            to="/profile?section=subscription"
+            style={{ marginRight: 12, padding: "8px 16px", background: "#E5E7EB", color: "#374151", borderRadius: 6, textDecoration: "none", fontSize: 13.33 }}
+          >
+            🔒 Position Report (Premium)
+          </Link>
+        )}
         <button onClick={handlePurgeStats} style={{marginRight: 12, padding: "8px 16px", background: "#FF3B30", color: "white", border: "none", borderRadius: 6 }}>Purge All Team Stats</button>
 </div>
+{hasPremium && showPositionReport && (
+  <div style={{ maxWidth: 640, margin: "16px auto 0", padding: 16, border: "1px solid #C8E6C9", background: "#F1F8F1", borderRadius: 10, textAlign: "left" }}>
+    <div style={{ fontWeight: 800, fontSize: 16, color: "#2E7D32", marginBottom: 4 }}>🎯 Position Report</div>
+    <div style={{ fontSize: 13, color: "#4B5563", marginBottom: 12 }}>
+      One player's stats, organized for their position. Uses the matches selected above ({reportScopeLabel()}).
+    </div>
+    {reportPlayers.length === 0 ? (
+      <div style={{ fontSize: 14, color: "#6B7280" }}>No player has stats in the selected matches yet.</div>
+    ) : (
+      <>
+        <label style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Player</label>
+        <select
+          value={reportPlayer?._id || ""}
+          onChange={(e) => { setReportPlayerId(e.target.value); setReportTypeChoice("auto"); }}
+          style={{ width: "100%", padding: "8px 10px", borderRadius: 6, marginBottom: 10 }}
+        >
+          {reportPlayers.map((p) => (
+            <option key={p._id} value={p._id}>
+              {p.number != null && p.number !== "" ? `#${p.number} ` : ""}{p.name}{p.position && p.position !== "?" ? ` (${p.position})` : ""}
+            </option>
+          ))}
+        </select>
+        <label style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Report</label>
+        <select
+          value={reportTypeChoice}
+          onChange={(e) => setReportTypeChoice(e.target.value)}
+          style={{ width: "100%", padding: "8px 10px", borderRadius: 6, marginBottom: 8 }}
+        >
+          <option value="auto">
+            {reportRoles?.total && !reportIsBeach ? "What they played most" : "Their position"}: {REPORT_TYPES[reportAutoType].label}
+          </option>
+          {Object.entries(REPORT_TYPES).map(([key, t]) => (
+            <option key={key} value={key}>{t.label}</option>
+          ))}
+        </select>
+        {reportRolesText && (
+          <div style={{ fontSize: 12, color: "#6B7280", marginBottom: 8 }}>
+            Played in these matches (from their stats): {reportRolesText}
+            {reportPlayer?.position && reportPlayer.position !== "?" ? ` · roster ${reportPlayer.position}` : ""}
+          </div>
+        )}
+        {reportCanFilterRole && (
+          <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, marginBottom: 8, cursor: "pointer" }}>
+            <input type="checkbox" checked={reportOnlyRole} onChange={(e) => setReportOnlyRole(e.target.checked)} />
+            Only the {reportRoleMatches} of {reportRoles.total} matches played as {REPORT_TYPES[reportType].label}
+          </label>
+        )}
+        <div style={{ fontSize: 13, color: "#4B5563", marginBottom: 12 }}>{REPORT_BLURBS[reportType]}</div>
+        {reportPreview && !reportPreview.hasData && (
+          <div style={{ fontSize: 14, color: "#6B7280", marginBottom: 12 }}>
+            No stats for {reportPlayer?.name} in these matches{reportCanFilterRole && reportOnlyRole ? " at this position" : ""}.
+          </div>
+        )}
+        {reportPreview?.hasData && (
+          <div style={{ marginBottom: 14 }}>
+            {reportPreview.playedAs && (
+              <div style={{ fontSize: 12, fontStyle: "italic", color: "#4B5563", marginBottom: 8 }}>{reportPreview.playedAs}</div>
+            )}
+            <div style={{ fontSize: 12, color: "#6B7280", marginBottom: 8 }}>
+              {reportPreview.matchesPlayed} match{reportPreview.matchesPlayed === 1 ? "" : "es"} · {reportPreview.setsPlayed} sets
+              {reportPreview.record ? ` · record ${reportPreview.record}` : ""}
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(110px, 1fr))", gap: 8, marginBottom: 12 }}>
+              {reportPreview.highlights.map(([label, value]) => (
+                <div key={label} style={{ background: "white", border: "1px solid #C8E6C9", borderRadius: 8, padding: "10px 6px", textAlign: "center" }}>
+                  <div style={{ fontSize: 22, fontWeight: 800, color: "#2E7D32", lineHeight: 1.1 }}>{value}</div>
+                  <div style={{ fontSize: 11, color: "#4B5563", marginTop: 4 }}>{label}</div>
+                </div>
+              ))}
+            </div>
+            {(reportShowAll ? reportPreview.sections : reportPreview.sections.slice(0, 2)).map((section) => (
+              <div key={section.title} style={{ background: "white", border: "1px solid #E5E7EB", borderRadius: 8, marginBottom: 8, overflow: "hidden" }}>
+                <div style={{ background: "#2E7D32", color: "white", fontWeight: 700, fontSize: 13, padding: "6px 10px" }}>{section.title}</div>
+                {section.rows.map(([label, value, note], i) => (
+                  <div key={label + i} style={{ display: "flex", gap: 8, padding: "6px 10px", fontSize: 13, borderTop: i ? "1px solid #F3F4F6" : "none", alignItems: "baseline" }}>
+                    <span style={{ flex: "1 1 40%", color: "#374151" }}>{label}</span>
+                    <span style={{ flex: "0 0 auto", fontWeight: 700, color: "#111827" }}>{value}</span>
+                    {note ? <span style={{ flex: "1 1 35%", color: "#6B7280", fontSize: 12, textAlign: "right" }}>{note}</span> : null}
+                  </div>
+                ))}
+              </div>
+            ))}
+            {reportShowAll && reportPreview.matchTable.body.length > 0 && (
+              <div style={{ background: "white", border: "1px solid #E5E7EB", borderRadius: 8, marginBottom: 8, overflowX: "auto" }}>
+                <div style={{ background: "#2E7D32", color: "white", fontWeight: 700, fontSize: 13, padding: "6px 10px" }}>
+                  {reportPreview.type === "beach" ? "Results by opponent" : "Match by match"}
+                </div>
+                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                  <thead>
+                    <tr>{reportPreview.matchTable.head.map((h) => (
+                      <th key={h} style={{ textAlign: "left", padding: "5px 8px", borderBottom: "1px solid #E5E7EB", whiteSpace: "nowrap", color: "#374151" }}>{h}</th>
+                    ))}</tr>
+                  </thead>
+                  <tbody>
+                    {reportPreview.matchTable.body.map((row, r) => (
+                      <tr key={r} style={{ background: r % 2 ? "#F9FAFB" : "white" }}>
+                        {row.map((cell, c) => <td key={c} style={{ padding: "5px 8px", whiteSpace: "nowrap" }}>{cell}</td>)}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {(reportPreview.sections.length > 2 || reportPreview.matchTable.body.length > 0) && (
+              <button
+                type="button"
+                onClick={() => setReportShowAll((v) => !v)}
+                style={{ background: "none", border: "none", color: "#2E7D32", fontWeight: 700, fontSize: 13, padding: "4px 0", cursor: "pointer" }}
+              >
+                {reportShowAll ? "Show less ▲" : "Show all stats ▼"}
+              </button>
+            )}
+          </div>
+        )}
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+          <button
+            onClick={() => downloadPositionReport("pdf")}
+            disabled={reportBusy}
+            style={{ padding: "8px 16px", background: "#2E7D32", color: "white", border: "none", borderRadius: 6, opacity: reportBusy ? 0.6 : 1 }}
+          >
+            {reportBusy ? "Building..." : "Download PDF"}
+          </button>
+          <button
+            onClick={() => downloadPositionReport("csv")}
+            disabled={reportBusy}
+            style={{ padding: "8px 16px", background: "white", color: "#2E7D32", border: "1px solid #2E7D32", borderRadius: 6, opacity: reportBusy ? 0.6 : 1 }}
+          >
+            Download CSV
+          </button>
+        </div>
+      </>
+    )}
+  </div>
+)}
 <div
   style={{
     marginTop: 20,

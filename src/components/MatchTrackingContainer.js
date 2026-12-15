@@ -70,6 +70,7 @@ export default function MatchTrackingContainer({
   
   // Other props
   coachCourtKey,
+  resetScoreboard,
 }) {
   const { user, token } = useAuth();
   const [currentMatchAge, setCurrentMatchAge] = useState(0);
@@ -132,9 +133,12 @@ const isCompatibleMatch =
         beachMode: config.beachMode || false,
       }));
 
-      // Reset scores for new match
-      if (setOurScore) setOurScore(0);
-      if (setOpponentScore) setOpponentScore(0);
+      // Reset scores for new match (sets won too)
+      if (resetScoreboard) resetScoreboard();
+      else {
+        if (setOurScore) setOurScore(0);
+        if (setOpponentScore) setOpponentScore(0);
+      }
 
       // Reset Coach-specific state
       if (setIsSetComplete) setIsSetComplete(false);
@@ -154,7 +158,8 @@ const isCompatibleMatch =
     setOpponentScore,
     setIsSetComplete,
     setSlot5TargetId,
-    setAllowedLiberoSubTarget
+    setAllowedLiberoSubTarget,
+    resetScoreboard
   ]);
 
   /**
