@@ -6,7 +6,7 @@ import Network
 
 /// Full-screen game camera shown over the app. The web view keeps running underneath, so the
 /// live score from the logging phone keeps arriving and is shown on the camera screen.
-/// Records to the app's temporary folder; the page saves or shares the video afterwards.
+/// Records straight into the phone's Files (GameVideos), so there is nothing to save afterwards.
 /// mark() reports where the recording is, so each point can be pinned to the video.
 /// Opened with a stream target, it goes live instead (LiveEngine), with the scoreboard drawn
 /// into the video.
@@ -64,6 +64,7 @@ public class GameCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureFileOutputR
             return
         }
         let quality = (stream?["quality"] as? String) ?? "high"
+        let saveCopy = (stream?["saveCopy"] as? Bool) ?? true
         AVCaptureDevice.requestAccess(for: .video) { granted in
             guard granted else {
                 call.reject("Loggerhead needs camera access to film. Turn it on in Settings › Loggerhead.", "PERMISSION_DENIED")
@@ -72,7 +73,7 @@ public class GameCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureFileOutputR
             // Sound is optional: film without it if the microphone is off.
             AVCaptureDevice.requestAccess(for: .audio) { _ in
                 if let target = target {
-                    DispatchQueue.main.async { self.openLive(call, url: target.url, key: target.key, quality: quality) }
+                    DispatchQueue.main.async { self.openLive(call, url: target.url, key: target.key, quality: quality, saveCopy: saveCopy) }
                     return
                 }
                 self.sessionQueue.async {
@@ -125,13 +126,13 @@ public class GameCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureFileOutputR
 
     // MARK: - Live
 
-    private func openLive(_ call: CAPPluginCall, url: String, key: String, quality: String) {
+    private func openLive(_ call: CAPPluginCall, url: String, key: String, quality: String, saveCopy: Bool) {
         guard cameraView == nil, let host = bridge?.viewController?.view else {
             call.reject("The camera is already open.")
             return
         }
         Task { @MainActor in
-            let engine = LiveEngine(serverURL: url, streamKey: key, quality: quality)
+            let engine = LiveEngine(serverURL: url, streamKey: key, quality: quality, saveCopy: saveCopy)
             self.live = engine
             self.wireLive(engine)
             let view = GameCameraView(frame: host.bounds, session: nil, preview: engine.previewView)
@@ -151,6 +152,7 @@ public class GameCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureFileOutputR
                 guard let self = self, self.liveRecording, let at = self.liveStartedAt else { return nil }
                 return Date().timeIntervalSince(at)
             }
+            view.saveProgress = { [weak engine] in engine?.saveProgress }
             host.addSubview(view)
             self.cameraView = view
             UIApplication.shared.isIdleTimerDisabled = true
@@ -174,6 +176,7 @@ public class GameCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureFileOutputR
 
     @MainActor
     private func wireLive(_ engine: LiveEngine) {
+        let saved = engine.saveCopy
         engine.onLive = { [weak self] state, message in
             guard let self = self else { return }
             self.liveState = state
@@ -181,8 +184,8 @@ public class GameCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureFileOutputR
             switch state {
             case "connecting": self.cameraView?.setLiveStatus("Connecting…", color: amber)
             case "live": self.cameraView?.setLiveStatus("● LIVE", color: UIColor(red: 0.97, green: 0.44, blue: 0.44, alpha: 1))
-            case "reconnecting": self.cameraView?.setLiveStatus("Reconnecting… (still recording)", color: amber)
-            case "failed": self.cameraView?.setLiveStatus("Not live (still recording)", color: amber)
+            case "reconnecting": self.cameraView?.setLiveStatus(saved ? "Reconnecting… (still recording)" : "Reconnecting…", color: amber)
+            case "failed": self.cameraView?.setLiveStatus(saved ? "Not live (still recording)" : "Not live", color: amber)
             default: self.cameraView?.setLiveStatus("", color: .white)
             }
             var data: [String: Any] = ["state": state]
@@ -210,25 +213,34 @@ public class GameCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureFileOutputR
             self?.cameraView?.setRecording(true)
             self?.notifyListeners("recording", data: ["state": "started", "startedAt": at])
         }
-        engine.onRecordingStopped = { [weak self] url, durationMs, error in
+        engine.onRecordingFinishing = { [weak self] in
+            self?.cameraView?.setRecording(false)
+            self?.cameraView?.setLiveStatus("Finishing the video…", color: .white)
+            self?.notifyListeners("recording", data: ["state": "finishing"])
+        }
+        engine.onRecordingStopped = { [weak self] result in
             guard let self = self else { return }
             self.liveRecording = false
             self.liveStartedAt = nil
             self.cameraView?.setRecording(false)
+            self.cameraView?.setLiveStatus("", color: .white)
+            let startedAt = Int(result.startedAt.timeIntervalSince1970 * 1000)
+            // Pieces that couldn't be joined come first; the main video below ends the recording.
+            for url in result.extras {
+                var extra = GameCameraPlugin.videoData(url, startedAt: startedAt, fallbackMs: 0)
+                extra["extra"] = true
+                self.notifyListeners("recording", data: extra)
+            }
             var data: [String: Any]
-            if let url = url, FileManager.default.fileExists(atPath: url.path) {
-                let seconds = CMTimeGetSeconds(AVURLAsset(url: url).duration)
-                let startedAt = Int(Date().timeIntervalSince1970 * 1000) - durationMs
-                data = [
-                    "state": "stopped",
-                    "path": url.path,
-                    "uri": url.absoluteString,
-                    "durationMs": seconds.isFinite && seconds > 0 ? Int(seconds * 1000) : durationMs,
-                    "startedAt": startedAt
-                ]
-                if let error = error { data["message"] = "Recording stopped early: \(error)" }
+            if !saved {
+                data = ["state": "notSaved", "startedAt": startedAt, "durationMs": result.durationMs]
+            } else if let url = result.url, FileManager.default.fileExists(atPath: url.path) {
+                data = GameCameraPlugin.videoData(url, startedAt: startedAt, fallbackMs: result.durationMs)
+                data["pieces"] = result.timeline.map { ["atMs": Int($0.at * 1000), "durationMs": Int($0.length * 1000)] }
+                if let message = result.message { data["message"] = message }
             } else {
-                data = ["state": "error", "message": "The recording couldn't be saved: \(error ?? "unknown error")"]
+                let why = result.message ?? "no video was written"
+                data = ["state": "error", "message": "The recording couldn't be saved: \(why)"]
             }
             self.notifyListeners("recording", data: data)
             if self.closeAfterStop {
@@ -236,6 +248,18 @@ public class GameCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureFileOutputR
                 self.closeCamera()
             }
         }
+    }
+
+    private static func videoData(_ url: URL, startedAt: Int, fallbackMs: Int) -> [String: Any] {
+        let seconds = CMTimeGetSeconds(AVURLAsset(url: url).duration)
+        return [
+            "state": "stopped",
+            "path": url.path,
+            "uri": url.absoluteString,
+            "durationMs": seconds.isFinite && seconds > 0 ? Int(seconds * 1000) : fallbackMs,
+            "startedAt": startedAt,
+            "saved": true
+        ]
     }
 
     private func refreshLiveOverlay() {
@@ -277,9 +301,10 @@ public class GameCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureFileOutputR
             closeCamera()
             return
         }
+        let kept = live?.saveCopy == false ? "No copy is kept on this phone." : "The video so far is kept on this phone."
         let alert = UIAlertController(
             title: live != nil ? "End the live stream?" : "Stop recording?",
-            message: live != nil ? "The stream ends. The video so far is kept on this phone." : "The video so far is kept.",
+            message: live != nil ? "The stream ends. \(kept)" : kept,
             preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Keep filming", style: .cancel))
         alert.addAction(UIAlertAction(title: "Stop and close", style: .destructive) { _ in self.closeCamera() })
@@ -329,9 +354,13 @@ public class GameCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureFileOutputR
         }
         let orientation = cameraView?.videoOrientation ?? .landscapeRight
         sessionQueue.async {
-            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("game-camera", isDirectory: true)
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let url = dir.appendingPathComponent("loggerhead-game-\(Int(Date().timeIntervalSince1970 * 1000)).mov")
+            let url: URL
+            do {
+                url = try GameVideos.newFile("mov")
+            } catch {
+                self.notifyListeners("recording", data: ["state": "error", "message": "The recording couldn't start: \(error.localizedDescription)"])
+                return
+            }
             if let connection = self.movieOutput.connection(with: .video), connection.isVideoOrientationSupported {
                 connection.videoOrientation = orientation
             }
@@ -356,10 +385,12 @@ public class GameCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureFileOutputR
         let seconds = CMTimeGetSeconds(AVURLAsset(url: outputFileURL).duration)
         var data: [String: Any] = [:]
         if usable && FileManager.default.fileExists(atPath: outputFileURL.path) {
+            let video = GameVideos.finish(outputFileURL, startedAt: startedAt ?? Date())
             data = [
                 "state": "stopped",
-                "path": outputFileURL.path,
-                "uri": outputFileURL.absoluteString,
+                "saved": true,
+                "path": video.path,
+                "uri": video.absoluteString,
                 "durationMs": seconds.isFinite ? Int(seconds * 1000) : 0,
                 "startedAt": Int((startedAt ?? Date()).timeIntervalSince1970 * 1000)
             ]
@@ -430,10 +461,12 @@ public class GameCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureFileOutputR
                 call.resolve(["recordings": [] as [Any]])
                 return
             }
-            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("game-camera", isDirectory: true)
             DispatchQueue.global(qos: .userInitiated).async {
                 var list: [[String: Any]] = []
-                for url in RecordingMarker.leftovers(in: dir, active: []) {
+                let folder = try? GameVideos.folder()
+                let kept = folder.map { RecordingMarker.leftovers(in: $0, active: []) } ?? []
+                let old = RecordingMarker.leftovers(in: GameVideos.oldFolder, active: [])
+                for (index, url) in (old + kept).enumerated() {
                     let seconds = CMTimeGetSeconds(AVURLAsset(url: url).duration)
                     let digits = url.deletingPathExtension().lastPathComponent.filter { $0.isNumber }
                     list.append([
@@ -442,7 +475,8 @@ public class GameCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureFileOutputR
                         "uri": url.absoluteString,
                         "durationMs": seconds.isFinite && seconds > 0 ? Int(seconds * 1000) : 0,
                         "startedAt": Int(digits) ?? 0,
-                        "recovered": true
+                        "recovered": true,
+                        "saved": index >= old.count
                     ])
                 }
                 call.resolve(["recordings": list])
@@ -537,6 +571,10 @@ final class GameCameraView: UIView {
     private let previewView: UIView?
     private let isLive: Bool
     private let liveLabel = PaddedLabel()
+    /// Live only: proof that the phone's copy is being written ("Saved to phone 0:12:34").
+    var saveProgress: (@MainActor () -> (seconds: Double, writing: Bool)?)?
+    private let saveLabel = PaddedLabel()
+    private var savingSince: Date?
     private let board = UIStackView()
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
@@ -703,6 +741,12 @@ final class GameCameraView: UIView {
         liveLabel.clipsToBounds = true
         liveLabel.insets = UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
         liveLabel.isHidden = true
+        saveLabel.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
+        saveLabel.backgroundColor = UIColor.black.withAlphaComponent(0.6)
+        saveLabel.layer.cornerRadius = 8
+        saveLabel.clipsToBounds = true
+        saveLabel.insets = UIEdgeInsets(top: 3, left: 10, bottom: 3, right: 10)
+        saveLabel.isHidden = true
         // Live: the scoreboard is drawn into the video itself, so the on-screen copy stays hidden.
         if isLive {
             board.alpha = 0
@@ -719,7 +763,7 @@ final class GameCameraView: UIView {
         zoomButton.isHidden = true
         zoomButton.addTarget(self, action: #selector(zoomTapped), for: .touchUpInside)
 
-        for view in [board, playLabel, close, timerLabel, infoLabel, recordButton, liveLabel, zoomButton] as [UIView] {
+        for view in [board, playLabel, close, timerLabel, infoLabel, recordButton, liveLabel, saveLabel, zoomButton] as [UIView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
@@ -748,6 +792,8 @@ final class GameCameraView: UIView {
             timerLabel.centerXAnchor.constraint(equalTo: guide.centerXAnchor),
             liveLabel.topAnchor.constraint(equalTo: guide.topAnchor, constant: 12),
             liveLabel.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -12),
+            saveLabel.topAnchor.constraint(equalTo: liveLabel.bottomAnchor, constant: 6),
+            saveLabel.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -12),
             infoLabel.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 14),
             infoLabel.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -14),
             zoomButton.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -14),
@@ -841,8 +887,32 @@ final class GameCameraView: UIView {
             let s = Int(seconds)
             timerLabel.text = String(format: "● %d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60)
         }
+        showSaving()
         if tickCount % 20 == 0 { infoLabel.text = deviceInfo() }
         tickCount += 1
+    }
+
+    private func showSaving() {
+        guard let progress = saveProgress?() else {
+            saveLabel.isHidden = true
+            savingSince = nil
+            return
+        }
+        let since = savingSince ?? Date()
+        savingSince = since
+        // The first frames take a moment to land.
+        if !progress.writing && Date().timeIntervalSince(since) < 6 {
+            saveLabel.isHidden = true
+            return
+        }
+        let s = Int(progress.seconds)
+        saveLabel.text = progress.writing
+            ? String(format: "✓ Saved to phone %d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60)
+            : "⚠️ Not saving to this phone"
+        saveLabel.textColor = progress.writing
+            ? UIColor(red: 0.29, green: 0.87, blue: 0.5, alpha: 1)
+            : UIColor(red: 0.97, green: 0.44, blue: 0.44, alpha: 1)
+        saveLabel.isHidden = false
     }
 
     private func deviceInfo() -> String {

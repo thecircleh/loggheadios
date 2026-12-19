@@ -26,6 +26,7 @@ import AdCourtBottom from './AdCourtBottom';
 import { useAuth } from './AuthContext';
 import { restoreStateAfterUndo } from "./undoHelpers";
 import { undoKillSequence } from "./undoKillSequence";
+import { rotateCourtForward, rotateCourtBack, FRONT_ROW_CROSSING } from "../utils/rotation";
 import useSimpleVoiceCommands from "../hooks/useSimpleVoiceCommands";
 const VideoPlayerTracking = React.lazy(() => import('./VideoPlayerTracking'));
 
@@ -2089,7 +2090,11 @@ const buttonStyle2 = {
 };
 
 
-const rotatePlayers = async () => {
+// direction "back" undoes a rotation; anything else (including a click event) is the normal one.
+const rotatePlayers = async (direction) => {
+  const back = direction === "back";
+  const crossing = back ? FRONT_ROW_CROSSING.back : FRONT_ROW_CROSSING.forward;
+
   // Beach mode: toggle the server slot (no physical player swap)
   if (isBeachMode) {
     setBeachServerSlot(prev => prev === 0 ? 1 : 0);
@@ -2108,14 +2113,12 @@ const rotatePlayers = async () => {
   setCourtHistory(prev => [...prev, [...courtPlayers]]);
   
   const oldCourt = [...courtPlayers];
-  let newCourt = [...oldCourt];
+  const newCourt = back ? rotateCourtBack(oldCourt) : rotateCourtForward(oldCourt);
 
-
-
-// Handle Libero rotation off court — libero must NEVER reach slot 0 (front row).
+// Handle Libero rotation off court — libero must NEVER reach the front row.
 // Check isLibero alone; replacedPlayer may be null on first recall or for starting-lineup liberos.
-if (oldCourt[3]?.isLibero) {
-  const libero = oldCourt[3];
+if (oldCourt[crossing.from]?.isLibero) {
+  const libero = oldCourt[crossing.from];
 
   // Prefer explicit replacedPlayer, then fall back to the stored sub targets.
   const replacement =
@@ -2127,8 +2130,8 @@ if (oldCourt[3]?.isLibero) {
   if (replacement && replacement.name !== "?" && replacement._id) {
     try {
       await Promise.all([
-        axios.put(`/api/players/${libero._id}`, { isOnCourt: false }, { headers: { Authorization: `Bearer ${token}` } }),
-        axios.put(`/api/players/${replacement._id}`, { isOnCourt: true }, { headers: { Authorization: `Bearer ${token}` } }),
+        axios.put(`${API_URL}/api/players/${libero._id}`, { isOnCourt: false }, { headers: { Authorization: `Bearer ${token}` } }),
+        axios.put(`${API_URL}/api/players/${replacement._id}`, { isOnCourt: true }, { headers: { Authorization: `Bearer ${token}` } }),
       ]);
     } catch (error) {
       console.error("❌ Libero rotation-off failed:", error);
@@ -2141,33 +2144,24 @@ if (oldCourt[3]?.isLibero) {
       return updated.sort((a, b) => (a.number || 0) - (b.number || 0));
     });
 
-    newCourt[0] = replacement;
+    newCourt[crossing.to] = replacement;
   } else {
     // No replacement info available — bench the libero rather than sending them to front row.
-    console.warn("[Libero] No replacement found for libero rotating off court — benching libero, leaving slot 0 empty.");
+    console.warn("[Libero] No replacement found for libero rotating off court — benching libero, leaving that slot empty.");
     setBenchPlayers(prev => {
       const alreadyBenched = prev.some(p => p._id === libero._id);
       return alreadyBenched ? prev : [...prev, { ...libero, isOnCourt: false }];
     });
-    newCourt[0] = { id: `empty-rotation-0`, name: "?", number: "?", isLibero: false };
+    newCourt[crossing.to] = { id: `empty-rotation-${crossing.to}`, name: "?", number: "?", isLibero: false };
   }
 
-  const playerRotatingIntoSlot5 = oldCourt[2];
+  const playerRotatingIntoSlot5 = oldCourt[crossing.opposite];
   if (playerRotatingIntoSlot5 && playerRotatingIntoSlot5.name !== "?" && !playerRotatingIntoSlot5.isLibero) {
     setSlot5TargetId(playerRotatingIntoSlot5);
     await syncMatchState();
     console.log("✅ slot5TargetId updated and synced:", playerRotatingIntoSlot5);
   }
-} else {
-  newCourt[0] = oldCourt[3];
 }
-
-// Finish rotation
-newCourt[1] = oldCourt[0];
-newCourt[2] = oldCourt[1];
-newCourt[3] = oldCourt[4];
-newCourt[4] = oldCourt[5];
-newCourt[5] = oldCourt[2];
 
 await updatePlayersOnCourt(newCourt);
 
@@ -2601,6 +2595,10 @@ const clearCourt = async () => {
   clearRotationHistory();
 
   console.log("ClearCourt: new courtPlayers:", clearedCourt);
+};
+
+const handleClearCourtClick = () => {
+  if (window.confirm("Take everyone off the court? The score and stats stay as they are.")) clearCourt();
 };
 
 const handleSwitchServe = () => {
@@ -6189,13 +6187,15 @@ return (
               {showPortraitServeControls ? "▲ Hide Controls" : "▼ Rotate / Clear / Serve"}
             </button>
             {showPortraitServeControls && (
-              <div style={{ display: "flex", flexDirection: "row", gap: "8px", justifyContent: "center", width: "100%" }}>
+              <div style={{ display: "flex", flexDirection: "row", flexWrap: "wrap", gap: "8px", justifyContent: "center", width: "100%" }}>
                 <button onClick={rotatePlayers} style={buttonStyle2}>Rotate</button>
-                {wasLastActionASub() ? (
-                  <button onClick={handleUndoLastSubstitution} style={buttonStyle2}>Undo Sub</button>
-                ) : (
-                  <button onClick={clearCourt} style={buttonStyle2}>Clear</button>
+                {!isBeachMode && (
+                  <button onClick={() => rotatePlayers("back")} style={buttonStyle2}>Rotate Back</button>
                 )}
+                {wasLastActionASub() && (
+                  <button onClick={handleUndoLastSubstitution} style={buttonStyle2}>Undo Sub</button>
+                )}
+                <button onClick={handleClearCourtClick} style={buttonStyle2}>Clear Court</button>
                 <button onClick={handleSwitchServe} style={buttonStyle2}>Switch Serve</button>
               </div>
             )}
@@ -6218,13 +6218,13 @@ return (
             <button onClick={rotatePlayers} style={buttonStyle2}>
               {isMobile && deviceInfo.isLandscape ? "Rotate" : "Rotate Players"}
             </button>
-            {wasLastActionASub() ? (
-              <button onClick={handleUndoLastSubstitution} style={buttonStyle2}>Undo Sub</button>
-            ) : (
-              <button onClick={clearCourt} style={buttonStyle2}>
-                {isMobile && deviceInfo.isLandscape ? "Clear Court" : "Clear Court"}
-              </button>
+            {!isBeachMode && (
+              <button onClick={() => rotatePlayers("back")} style={buttonStyle2}>Rotate Back</button>
             )}
+            {wasLastActionASub() && (
+              <button onClick={handleUndoLastSubstitution} style={buttonStyle2}>Undo Sub</button>
+            )}
+            <button onClick={handleClearCourtClick} style={buttonStyle2}>Clear Court</button>
             <button onClick={handleSwitchServe} style={buttonStyle2}>
               {isMobile && deviceInfo.isLandscape ? "Switch Serve" : "Switch Serve"}
             </button>
@@ -6407,6 +6407,7 @@ return (
 
         <div style={{
           display: "flex",
+          flexWrap: "wrap",
           gap: "10px",
           marginTop: "12px"
         }}>
@@ -6442,7 +6443,22 @@ return (
             }}>
             {isMobile && deviceInfo.isLandscape ? "Rotate" : "Rotate Players"}
           </button>
-          {wasLastActionASub() ? (
+          {!isBeachMode && (
+            <button onClick={() => rotatePlayers("back")} style={{
+              flex: 1,
+              padding: "10px 14px",
+              borderRadius: "10px",
+              fontWeight: "600",
+              backgroundColor: "#FF9500",
+              color: "#fff",
+              border: "none",
+              fontSize: "14px",
+              cursor: "pointer",
+            }}>
+              Rotate Back
+            </button>
+          )}
+          {wasLastActionASub() && (
             <button onClick={handleUndoLastSubstitution} style={{
               flex: 1,
               padding: "10px 14px",
@@ -6456,8 +6472,8 @@ return (
             }}>
               {isMobile && deviceInfo.isLandscape ? "Undo Sub" : "Undo Sub"}
             </button>
-          ) : (
-            <button onClick={clearCourt} style={{
+          )}
+          <button onClick={handleClearCourtClick} style={{
               flex: 1,
               padding: "10px 14px",
               borderRadius: "10px",
@@ -6468,9 +6484,8 @@ return (
               fontSize: "14px",
               cursor: "pointer",
             }}>
-              {isMobile && !isPortrait ? "Clear Court" : "Clear Court"}
-            </button>
-          )}
+            Clear Court
+          </button>
           <button
             onClick={handleSwitchServe}
             style={{

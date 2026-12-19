@@ -243,6 +243,7 @@ const HomePage = ({ matchSettings, setMatchSettings, currentMatchId, setCurrentM
     }
     if (mode === 'statbook') navigate('/stat-book');
     else if (mode === 'gameflow' || mode === 'classic') navigate('/classic');
+    else if (m.beachMode) navigate('/stat-book'); // beach has no Match Tracking
     else navigate('/match-tracking');
   };
 
@@ -274,10 +275,12 @@ const HomePage = ({ matchSettings, setMatchSettings, currentMatchId, setCurrentM
     && !live.some((l) => l._id === m._id)
     && now - new Date(m.updatedAt || m.timestamp).getTime() < 7 * 864e5)[0];
 
+  // Today's matches stay listed all day, even after their start time.
+  const startOfToday = new Date(new Date().toDateString()).getTime();
   const upcoming = teamMatches
-    .filter((m) => (m.status === 'Scheduled' || m.isScheduled) && m.status !== 'Final' && m.status !== 'In Progress')
+    .filter((m) => m.isScheduled && m.status !== 'Final' && m.status !== 'In Progress')
     .map((m) => ({ ...m, when: new Date(m.scheduledFor || m.timestamp).getTime() }))
-    .filter((m) => m.when >= now - 12 * 3600 * 1000)
+    .filter((m) => m.when >= Math.min(startOfToday, now - 12 * 3600 * 1000))
     .sort((a, b) => a.when - b.when);
 
   const finals = teamMatches
@@ -461,7 +464,7 @@ const HomePage = ({ matchSettings, setMatchSettings, currentMatchId, setCurrentM
             {upcoming.length === 0 ? (
               <>
                 <div style={s.muted}>No matches scheduled. Add your tournament schedule and your helpers see it too.</div>
-                <button type="button" style={{ ...s.secondaryBtn, marginTop: 10 }} onClick={() => navigate(`/settings?open=scheduled&team=${encodeURIComponent(team)}`)}>
+                <button type="button" style={{ ...s.secondaryBtn, marginTop: 10 }} onClick={() => navigate(`/settings?open=schedule&team=${encodeURIComponent(team)}`)}>
                   Schedule a match →
                 </button>
               </>

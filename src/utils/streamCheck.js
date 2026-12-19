@@ -69,8 +69,8 @@ export async function checkConnection(apiUrl, token) {
   }
 }
 
-/** Battery, free space and heat. Returns a list of warnings (empty when all is well). */
-export async function deviceWarnings() {
+/** Battery, free space (if a video is kept) and heat. Returns a list of warnings (empty when all is well). */
+export async function deviceWarnings({ saving = true } = {}) {
   let status;
   try {
     status = await GameCamera.deviceStatus();
@@ -81,7 +81,7 @@ export async function deviceWarnings() {
   if (status.battery >= 0 && status.battery < 0.4 && !status.charging) {
     warnings.push(`Battery is at ${Math.round(status.battery * 100)}%. Filming a match uses a lot of battery: plug in a power bank.`);
   }
-  if (status.freeBytes >= 0) {
+  if (saving && status.freeBytes >= 0) {
     // About 1 GB per 17 minutes of 1080p; Android needs room to convert the file at the end too.
     const minutes = Math.floor(status.freeBytes / 60e6 / (isAndroid() ? 2 : 1));
     if (minutes < 120) {

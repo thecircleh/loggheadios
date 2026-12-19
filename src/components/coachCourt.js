@@ -5,6 +5,7 @@ import { useDrag, useDrop } from "react-dnd";
 import { useAuth } from "./AuthContext";
 import { useNavigate } from "react-router-dom";
 import RallyInsights from "./RallyInsights";
+import { rotateCourtForward, rotateCourtBack, FRONT_ROW_CROSSING } from "../utils/rotation";
 
 // Retry a PUT/POST on 5xx or network error, up to maxRetries times.
 // Does NOT retry 4xx (client errors). Never writes to the offline queue —
@@ -30,10 +31,7 @@ const positionLabels = ["4", "3", "2", "5", "6", "1"];
 const romanByIndex = ["IV", "III", "II", "V", "VI", "I"];
 
 
-const rotateCourt = (oldCourt) => {
-  const c = [...oldCourt];
-  return [c[3], c[0], c[1], c[4], c[5], c[2]];
-};
+const rotateCourt = rotateCourtForward;
 
 // Helper to determine LP2 slot based on LP1 slot
 // LP1 Position 5 (slot 3) → LP2 Position 1 (slot 5)
@@ -513,6 +511,76 @@ const applyDeltaToRotation = (delta) => {
 
     // serving side becomes whoever won the rally
     setServingSide(winner);
+  };
+
+  // Rotate by hand to fix who is where. The score, the serve and the +/- don't change.
+  const adjustingCourtRef = useRef(false); // ignore a second tap while the first is saving
+  const handleManualRotate = async (direction) => {
+    if (adjustingCourtRef.current) return;
+    if (isBeachMode) {
+      updatePlayersOnCourt([safeCourt[1], safeCourt[0]]);
+      return;
+    }
+    const back = direction === "back";
+    const crossing = back ? FRONT_ROW_CROSSING.back : FRONT_ROW_CROSSING.forward;
+    const newCourt = back ? rotateCourtBack(safeCourt) : rotateCourtForward(safeCourt);
+    const libero = safeCourt[crossing.from]?.isLibero ? safeCourt[crossing.from] : null;
+
+    // A libero can't play the front row, so the player they came in for goes back on.
+    if (libero) {
+      const returning = libero.replacedPlayer;
+      if (!returning?._id) {
+        alert(`${libero.name} is the libero and can't rotate into the front row. Sub them out first, then rotate.`);
+        return;
+      }
+      adjustingCourtRef.current = true;
+      try {
+        await Promise.all([
+          axios.put(`${API_URL}/api/players/${libero._id}`, { isOnCourt: false }, { headers: { Authorization: `Bearer ${token}` } }),
+          axios.put(`${API_URL}/api/players/${returning._id}`, { isOnCourt: true }, { headers: { Authorization: `Bearer ${token}` } }),
+        ]);
+      } catch (error) {
+        console.error("❌ Manual rotation failed:", error);
+        alert("Couldn't rotate. Check your connection and try again.");
+        return;
+      } finally {
+        adjustingCourtRef.current = false;
+      }
+      newCourt[crossing.to] = returning;
+      const opposite = safeCourt[crossing.opposite];
+      if (opposite?._id && opposite.name !== "?" && !opposite.isLibero) setSlot5TargetId(opposite);
+    }
+
+    updatePlayersOnCourt(newCourt);
+    // Before the first rally this only sets the starting lineup, so it stays the first rotation.
+    if (rallyLog.length > 0 || ourScore > 0 || opponentScore > 0) {
+      setRotationIndex((prev) => (prev + (back ? 5 : 1)) % 6);
+    }
+    if (libero) refreshBench();
+  };
+
+  const handleClearCourt = async () => {
+    if (adjustingCourtRef.current) return;
+    if (!window.confirm("Take everyone off the court? The score and stats stay as they are.")) return;
+    adjustingCourtRef.current = true;
+    try {
+      await Promise.all(
+        safeCourt
+          .filter((p) => p?._id && p.name !== "?")
+          .map((p) => axios.put(`${API_URL}/api/players/${p._id}`, { isOnCourt: false }, { headers: { Authorization: `Bearer ${token}` } }))
+      );
+    } catch (error) {
+      console.error("❌ Clear court failed:", error);
+      alert("Couldn't clear the court. Check your connection and try again.");
+      return;
+    } finally {
+      adjustingCourtRef.current = false;
+    }
+    updatePlayersOnCourt(Array.from({ length: isBeachMode ? 2 : 6 }, (_, i) => ({ ...emptyPlayer, id: `empty-${i}`, isLibero: false })));
+    setSlot5TargetId(null);
+    setAllowedLiberoSubTarget(null);
+    setLiberoPartners({});
+    refreshBench();
   };
 
   // ========== SAVE FUNCTIONS ==========
@@ -2825,6 +2893,19 @@ const SubTrackerCompact = ({ subCount, maxSubs, setMaxSubs }) => {
               EXIT
             </button>
 
+            {/* Fix the lineup by hand */}
+            <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 8, margin: "24px 0 12px" }}>
+              {isBeachMode ? (
+                <button onClick={() => handleManualRotate("forward")} style={lineupBtn("#fd9426")}>Switch Server</button>
+              ) : (
+                <>
+                  <button onClick={() => handleManualRotate("back")} style={lineupBtn("#fd9426")}>↺ Rotate Back</button>
+                  <button onClick={() => handleManualRotate("forward")} style={lineupBtn("#fd9426")}>↻ Rotate</button>
+                </>
+              )}
+              <button onClick={handleClearCourt} style={lineupBtn("#8E8E93")}>Clear Court</button>
+            </div>
+
             {/* NET */}
             <div style={{ textAlign: "center", color: "#007AFF", fontWeight: 900, marginBottom: 10 }}>
               =========== NET ===========
@@ -3116,6 +3197,20 @@ function smallBtn(bg, color) {
     background: bg,
     color,
     fontWeight: 900,
+    cursor: "pointer",
+  };
+}
+
+function lineupBtn(bg) {
+  return {
+    minHeight: 40,
+    padding: "8px 14px",
+    borderRadius: 12,
+    border: "none",
+    background: bg,
+    color: "#FFF",
+    fontWeight: 700,
+    fontSize: 14,
     cursor: "pointer",
   };
 }

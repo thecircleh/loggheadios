@@ -477,6 +477,28 @@ const [collaborativeAssistWaiting, setCollaborativeAssistWaiting] = useState(fal
 const [assistWaitingPlayer, setAssistWaitingPlayer] = useState(null);
 const [assistWaitingTimer, setAssistWaitingTimer] = useState(5);
 const [lastTouchedPlayerId, setLastTouchedPlayerId] = useState(null);
+
+// The Our Point / Opp Point buttons show beside the player whose stat was just logged. They go
+// away after 10 seconds, or as soon as any other button on the page is pressed.
+const [pointButtonsFor, setPointButtonsFor] = useState(null); // { playerId }; new object = new 10 s
+const showPointButtons = useCallback((playerId) => {
+  if (playerId) setPointButtonsFor({ playerId });
+}, []);
+useEffect(() => {
+  if (!pointButtonsFor) return undefined;
+  const hide = () => setPointButtonsFor(null);
+  const timer = setTimeout(hide, 10000);
+  // Runs before the pressed button's own handler, so a stat button can show them again.
+  const onClick = (e) => {
+    const pressed = e.target?.closest?.('button, a, [role="button"], input, select');
+    if (pressed && !pressed.closest('[data-point-buttons]')) hide();
+  };
+  document.addEventListener('click', onClick, true);
+  return () => {
+    clearTimeout(timer);
+    document.removeEventListener('click', onClick, true);
+  };
+}, [pointButtonsFor]);
 const [showExpandedActionLog, setShowExpandedActionLog] = useState(false);
 
 const [statUndoStack, setStatUndoStack] = useState([]);
@@ -3075,6 +3097,7 @@ const handlePlayerAction = useCallback(async (playerIndex, actionType, passGrade
   const player = courtPlayers[playerIndex];
   if (!player) return;
   setLastTouchedPlayerId(player._id);
+  showPointButtons(player._id);
   // Don't require isPlayerActive check - roster players toggled ON should be able to log stats
   
     if (actionType === "OPEN_SERVE") {
@@ -3716,6 +3739,9 @@ useEffect(() => {
 
 const handlePlayerActionWithFeedback = useCallback(
   async (playerIndex, actionType) => {
+    // Includes the follow-up choices (grade, direction, block partner), not Cancel
+    if (!/CANCEL|^BACK_TO_ACTIONS$/.test(actionType)) showPointButtons(courtPlayers[playerIndex]?._id);
+
     if (!checkGlobalRateLimit()) {
       return;
     }
@@ -5038,6 +5064,7 @@ const handlePointAwarded = useCallback((pointType) => {
 
   triggerNonBlockingSave('point_scored');
   setLastTouchedPlayerId(null);
+  setPointButtonsFor(null);
 }, [
   collaborativeMode,
   isConnected,
@@ -6237,8 +6264,9 @@ const getBottomBarButtonStyleWithFeedback = useCallback((backgroundColor, textCo
                       )}
 				
                     </div>
-						 {scoringEnabled && isOn && lastTouchedPlayerId === player._id && (
+						 {scoringEnabled && isOn && pointButtonsFor?.playerId === player._id && (
   <span
+    data-point-buttons
     style={{
       display: 'flex',
       gap: '8px',

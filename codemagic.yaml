@@ -23,7 +23,7 @@ workflows:
         XCODE_SCHEME: "App"
         BUNDLE_ID: "com.loggerheadstat.app"
         REACT_APP_API_URL: "https://api.loggerhead.app"
-        APP_VERSION: "5.0.2"
+        APP_VERSION: "5.1"
         # "true" also builds a zipped iPhone Simulator app (artifact Loggerhead-simulator.zip) for
         # Meta's Facebook Login App Review. Turn off once Meta has approved; it adds build time.
         SIMULATOR_BUILD: "false"
@@ -180,6 +180,12 @@ workflows:
           /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool false" "$PLIST" 2>/dev/null || true
           # Stitch Game Clips saves the joined video to Photos (picking clips needs no permission).
           /usr/libexec/PlistBuddy -c "Add :NSPhotoLibraryAddUsageDescription string 'Loggerhead saves your game videos and highlight reels to Photos.'" "$PLIST" 2>/dev/null || true
+          # Game videos are written to Documents/Game Videos: show them in the Files app
+          # (On My iPhone > Loggerhead).
+          for KEY in UIFileSharingEnabled LSSupportsOpeningDocumentsInPlace; do
+            /usr/libexec/PlistBuddy -c "Add :$KEY bool true" "$PLIST" 2>/dev/null \
+              || /usr/libexec/PlistBuddy -c "Set :$KEY true" "$PLIST"
+          done
           echo "✅ iOS permissions added to Info.plist"
 
       - name: Sign in with Apple / Google / Facebook (iOS)
@@ -418,7 +424,7 @@ workflows:
       vars:
         PACKAGE_NAME: "com.loggerheadstat.app"
         REACT_APP_API_URL: "https://api.loggerhead.app"
-        APP_VERSION: "5.0.2"
+        APP_VERSION: "5.1"
         # R8 code shrinking: OFF because the 4.8.6.1 build with it on crashed when opening the camera
         # to stream. Google Play needs it by Feb 15, 2027: get the crash stack trace, fix the keep
         # rules (plugins/*/android/consumer-rules.pro), then set this back to "true".

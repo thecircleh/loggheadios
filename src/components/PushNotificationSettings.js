@@ -118,6 +118,8 @@ export default function PushNotificationSettings() {
           {row('matchSummaries', '🏐 Match summaries',
             'When a match your claimed player is in ends: who won and their stats.',
             hasPremium ? null : 'Claimed players are a Premium feature.')}
+          {'streamConnection' in prefs && hasPremium && row('streamConnection', '🔴 Streaming sign-in reminders',
+            'When your YouTube or Facebook connection is about to run out or has stopped working.')}
           {row('dailyGame', '🎰 Today\'s free Brain Break game',
             'One reminder at 9 AM to spin for the day\'s free game.')}
           {row('news', '📣 News & tips from Loggerhead',

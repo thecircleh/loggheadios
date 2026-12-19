@@ -99,7 +99,7 @@ const getApiUrl = () => {
 
 const API_URL = getApiUrl(); 
 // Shown next to the logo; keep in step with APP_VERSION in codemagic.yaml.
-const APP_VERSION = "5.0.2";
+const APP_VERSION = "5.1";
 const AUTO_SAVE_DELAY = 5000;
 const PERIODIC_SAVE_INTERVAL = 300000;
 
@@ -499,8 +499,18 @@ function SubscriptionRoute({
   const hasMatchKey = hasUnusedMatchKey(matchMode);
   const hasDailyFreeAccess = canUseFreeMode(matchMode);
 
+  // Your own match that's already open in this mode was counted when it started, so using up
+  // today's free match never locks you out of it. The server counts every start.
+  const openMode = String(matchSettings?.mode || "").toLowerCase();
+  const hasOpenMatch =
+    !!currentMatchId &&
+    String(matchSettings?._id) === String(currentMatchId) &&
+    String(matchSettings?.userId) === String(user?.id) &&
+    (matchMode === "statbook" ? ["statbook", "stat book", "express"] : ["match", "coach"]).includes(openMode);
+
   const canAccess =
     hasPremium ||
+    hasOpenMatch ||
     hasAssignment ||
     hasMatchKey ||
     hasDailyFreeAccess;
@@ -993,15 +1003,27 @@ const syncCurrentMatchIdToProfile = useCallback(async (newMatchId) => {
     }
   }, [user?.id, token]);
 
-const resetMatchStateOnly = useCallback(() => {
+const resetMatchStateOnly = useCallback((beachMode) => {
   // scoreboard + sets
   setOurScore(0);
   setOpponentScore(0);
   setOurSetsWon(0);
   setOpponentSetsWon(0);
 
-  // court + logs — preserve beach court size
-  const courtSize = matchSettings?.beachMode ? 2 : 6;
+  setSetScores([]);
+  setCurrentSet(1);
+  setTeamStats({ ourEarned: 0, ourError: 0, oppEarned: 0, oppError: 0 });
+  setCreditedPlayersThisSet([]);
+  creditedPlayersThisSetRef.current.clear();
+  setDeactivatedPlayers([]);
+  setServeSide("opponent");
+  setCurrentServeSide("opponent");
+  setBallSide("opponent");
+  setBallState("serve");
+  setPositionMapping({ 0: '4', 1: '3', 2: '2', 3: '5', 4: '6', 5: '1' });
+
+  // court + logs — beach court size comes from the match being started
+  const courtSize = beachMode ? 2 : 6;
   setCourtPlayers(Array.from({ length: courtSize }, () => ({ name: "?", number: "?" })));
   setSubstitutionLog([]);
   setActionLog([]);
@@ -1016,7 +1038,7 @@ const resetMatchStateOnly = useCallback(() => {
     ...p,
     currentSet: 1,
   }));
-}, [matchSettings?.beachMode]);
+}, []);
 
 // A new match starts at 0-0 with no sets won. The logging pages call this when they start
 // one, so a score left over from the previous match (another mode, or Score Only) never
@@ -1150,6 +1172,15 @@ const saveMatchData = useCallback(async (showAlert = false) => {
       computedWinner = undefined;
     }
 
+    // This match's final result is already saved. What's in memory is from before the last set
+    // (a 2-0 win would go back to 1-0), so later autosaves leave the result out.
+    const resultSaved =
+      !!currentMatchId && matchFinalizedRef.current && finalizedMatchIdRef.current === currentMatchId;
+    if (resultSaved) {
+      computedStatus = undefined;
+      computedWinner = undefined;
+    }
+
     matchPayload = {
       userId: user.id,
       timestamp: new Date().toISOString(),
@@ -1157,7 +1188,12 @@ const saveMatchData = useCallback(async (showAlert = false) => {
       opponentName: matchSettings?.opponentName || opponentName || "Opponent",
       eventName: matchSettings?.eventName || "",
       location: matchSettings?.location || "",
-      currentSet: matchSettings?.currentSet || 1,
+      ...(!resultSaved && {
+        currentSet: matchSettings?.currentSet || 1,
+        ourSetsWon: ourSetsWon ?? 0,
+        opponentSetsWon: opponentSetsWon ?? 0,
+        setScores: setScores || [],
+      }),
       totalSets: matchSettings?.totalSets || 3,
       playAllSets: !!matchSettings?.playAllSets,
       pointsNonDeciding: matchSettings?.pointsNonDeciding || 25,
@@ -1165,17 +1201,14 @@ const saveMatchData = useCallback(async (showAlert = false) => {
       mode: matchSettings?.mode || getLoggerheadModeFromPath(location.pathname) || "Match",
       collaborativeMode: matchSettings?.collaborativeMode || { enabled: false },
       positionMapping,
-      ourSetsWon: ourSetsWon ?? 0,
-      opponentSetsWon: opponentSetsWon ?? 0,
       ...(computedStatus !== undefined && { status: computedStatus }),
       ...(computedWinner !== undefined && { winner: computedWinner }),
-      ...(isCollaborative
+      ...(isCollaborative || resultSaved
         ? {}
         : {
             ourScore: ourScore ?? 0,
             opponentScore: opponentScore ?? 0,
           }),
-      setScores: setScores || [],
       gameState: {
         ballState: ballState || "serve",
         ballSide: ballSide || serveSide || "opponent",
@@ -2195,6 +2228,8 @@ const isMatchOwner = useCallback(() => {
             withCredentials: true,
           });
           console.log("✅ Completed Match marked as Final in database");
+          matchFinalizedRef.current = true; // later autosaves must not change the result
+          finalizedMatchIdRef.current = currentMatchId;
           noteHappyMoment("match_final");
 		  console.log("✅ Final creditedPlayersThisSet persisted to database"); 
           setCurrentMatchId(null); 
@@ -2212,6 +2247,10 @@ const isMatchOwner = useCallback(() => {
         } catch (err) {
           console.error("❌ Failed to clear currentMatchId from user profile:", err);
         }
+      } else {
+        // The owner saves the result; our autosave must not change it.
+        matchFinalizedRef.current = true;
+        finalizedMatchIdRef.current = currentMatchId;
       }
       
       setLoadingMatch(false);
@@ -2862,6 +2901,12 @@ const handleGoToPremiumPlans = useCallback(() => {
   navigate("/profile?section=subscription");
 }, [navigate]);
 
+const handleMatchLimit = useCallback((mode, message) => {
+  setPendingMatchMode(mode);
+  setMatchAccessError(message || "");
+  setShowMatchAccessModal(true);
+}, []);
+
 const handleBuyMatchKey = useCallback(async () => {
   if (!pendingMatchMode) {
     setMatchAccessError("Unable to determine which match key to purchase.");
@@ -2986,6 +3031,7 @@ payload = {
       pointsDeciding: newMatch.pointsDeciding || 15,
       mode: newMatch.mode || newSettings?.mode || "Match",
       beachMode: newSettings?.beachMode || false,   // preserve — server may strip before schema update
+      userId: newMatch.userId,
       _id: newMatch._id,
     });
 
@@ -3155,6 +3201,8 @@ console.log("CALLING end-match");
           ourSetsWon: finalSetsWon.our,
           opponentSetsWon: finalSetsWon.opponent,
           setScores: finalSetScores, 
+          ourScore,
+          opponentScore,
           currentSet: null,
         },
         {
@@ -3714,6 +3762,12 @@ useEffect(() => {
 
     previousPathname.current = location.pathname;
   }, [location.pathname, currentMatchId, saveMatchData]);
+
+ // Counted per match. Left over from a long match, it stopped the next one autosaving until
+ // that match had logged even more actions.
+ useEffect(() => {
+  lastSavedActionCountRef.current = 0;
+ }, [currentMatchId]);
 
  useEffect(() => {
   // Classic lives at /classic ("/" is the home page now); checking only "/" meant Classic
@@ -5706,7 +5760,10 @@ if (location.pathname === "/match-tracking") {
 <Route
   path="/match-tracking"
   element={
-    <SubscriptionRoute
+    // Match Tracking is indoor only: an open beach match goes to Stat Book instead.
+    currentMatchId && matchSettings?.beachMode && matchSettings._id === currentMatchId
+      ? <Navigate to="/stat-book" replace />
+      : <SubscriptionRoute
       feature="Match Tracking"
       matchMode="match"
       currentMatchId={currentMatchId}
@@ -5778,6 +5835,7 @@ if (location.pathname === "/match-tracking") {
                     onRecallBench={onRecallBench}
                     handleNewMatch={handleNewMatch}
 					resetMatchStateOnly={resetMatchStateOnly}
+                    onMatchLimit={handleMatchLimit}
                     saveMatchData={saveMatchData}
                     setOurScore={setOurScore}
                     playAllSets={matchSettings?.playAllSets}

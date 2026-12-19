@@ -39,7 +39,7 @@ final class LiveSession implements ConnectChecker {
         void onRecordingStarted(long startedAt);
         /** The local copy is being turned into an MP4 (can take a minute for a long match). */
         void onRecordingFinishing();
-        void onRecordingStopped(File file, long durationMs, String error);
+        void onRecordingStopped(Recordings.Video video, long durationMs, String error);
         /** Every second while live: what's actually being sent, and good | fair | poor.
          *  missing: "" normally, or "no sound" / "no video" if that part has stopped arriving. */
         void onHealth(long sentBitsPerSecond, String level, boolean hot, String missing);
@@ -80,6 +80,8 @@ final class LiveSession implements ConnectChecker {
     private final String endpoint;
     private final Quality quality;
     private final Events events;
+    /** Keep a copy on this phone while streaming. */
+    final boolean saveCopy;
 
     private volatile boolean wantLive;
     private volatile boolean connected;
@@ -113,7 +115,8 @@ final class LiveSession implements ConnectChecker {
         }
     };
 
-    LiveSession(Context context, String endpoint, Quality quality, boolean withAudio, Events events) {
+    LiveSession(Context context, String endpoint, Quality quality, boolean withAudio, boolean saveCopy, Events events) {
+        this.saveCopy = saveCopy;
         this.endpoint = endpoint;
         this.context = context;
         this.quality = quality;
@@ -259,12 +262,45 @@ final class LiveSession implements ConnectChecker {
 
     // ------------------------------------------------------------ go live / stop
 
-    /** Goes live and starts the local copy (an MPEG-TS file, see Recordings). */
+    private static final long NOT_SAVING_AFTER_MS = 6000;
+    private long lastSize;
+    private long grewAt;
+
+    /** Is the phone's copy really growing? Asked every half second while live. */
+    boolean isSaving() {
+        File f = file;
+        long now = SystemClock.elapsedRealtime();
+        long size = f != null ? f.length() : 0;
+        if (size > lastSize) {
+            lastSize = size;
+            grewAt = now;
+        }
+        return now - Math.max(grewAt, startElapsed) < NOT_SAVING_AFTER_MS;
+    }
+
+    /** Goes live and starts the local copy, if wanted (an MPEG-TS file, see Recordings). */
     void start(File output) {
         if (recording || stream.isRecording()) return;
+        wantLive = true;
+        if (saveCopy) {
+            startCopy(output);
+        } else {
+            recording = true;
+            startedAt = System.currentTimeMillis();
+            startElapsed = SystemClock.elapsedRealtime();
+            events.onRecordingStarted(startedAt);
+        }
+        events.onLive("connecting", "");
+        stream.startStream(endpoint);
+        main.removeCallbacks(keyframeTick);
+        main.postDelayed(keyframeTick, KEYFRAME_EVERY_MS);
+    }
+
+    private void startCopy(File output) {
         file = output;
         recordError = null;
-        wantLive = true;
+        lastSize = 0;
+        grewAt = 0;
         try {
             Recordings.markInProgress(output);
         } catch (IOException ignored) {}
@@ -279,10 +315,6 @@ final class LiveSession implements ConnectChecker {
                 recordError = e != null ? e.getMessage() : "unknown error";
             }
         });
-        events.onLive("connecting", "");
-        stream.startStream(endpoint);
-        main.removeCallbacks(keyframeTick);
-        main.postDelayed(keyframeTick, KEYFRAME_EVERY_MS);
     }
 
     private void onRecordStatus(RecordController.Status status) {
@@ -299,8 +331,8 @@ final class LiveSession implements ConnectChecker {
             events.onRecordingFinishing();
             // Turning the TS into an MP4 reads and writes the whole file: off the main thread.
             new Thread(() -> {
-                File mp4 = Recordings.finish(ts);
-                main.post(() -> events.onRecordingStopped(mp4, duration, error));
+                Recordings.Video video = Recordings.finish(context, ts);
+                main.post(() -> events.onRecordingStopped(video, duration, error));
             }, "loggerhead-finish-video").start();
         }
     }
@@ -313,6 +345,10 @@ final class LiveSession implements ConnectChecker {
         if (stream.isStreaming()) stream.stopStream();
         if (stream.isRecording()) stream.stopRecord();
         events.onLive("ended", "");
+        if (!saveCopy && recording) {
+            recording = false;
+            events.onRecordingStopped(null, SystemClock.elapsedRealtime() - startElapsed, null);
+        }
     }
 
     void release() {

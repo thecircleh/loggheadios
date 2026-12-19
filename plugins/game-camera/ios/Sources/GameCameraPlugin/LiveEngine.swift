@@ -9,14 +9,26 @@ import RTMPHaishinKit
 ///
 /// Built for gym networks: the bitrate follows what the connection can carry (LiveBitRate),
 /// it keeps reconnecting if the connection drops, and it backs off when the phone runs hot.
-/// The local copy is written in 10-second pieces, so it stays playable if the app is killed
-/// mid-match; a ".inprogress" marker next to it lets the next launch find it.
+/// The local copy (optional) is written by PhoneRecorder straight into the phone's Files as the
+/// match streams; a ".inprogress" marker next to it lets the next launch find it if the app dies.
 @MainActor
 final class LiveEngine {
     /// state: connecting | live | reconnecting | failed | ended
     var onLive: ((String, String) -> Void)?
     var onRecordingStarted: ((Int) -> Void)?
-    var onRecordingStopped: ((URL?, Int, String?) -> Void)?
+    /// The phone's copy is being closed (or joined, if writing was interrupted).
+    var onRecordingFinishing: (() -> Void)?
+    var onRecordingStopped: ((RecordingResult) -> Void)?
+
+    struct RecordingResult {
+        var url: URL?
+        var extras: [URL] = []
+        var startedAt = Date()
+        var durationMs = 0
+        var timeline: [(at: Double, length: Double)] = []
+        var message: String?
+    }
+
     /// Every second while live: bits per second actually sent, good | fair | poor, phone hot.
     var onHealth: ((Int, String, Bool) -> Void)?
 
@@ -38,7 +50,10 @@ final class LiveEngine {
     private let mixer = MediaMixer()
     private let connection = RTMPConnection()
     private let stream: RTMPStream
-    private let recorder = StreamRecorder()
+    private let recorder = PhoneRecorder()
+    /// Keep a copy on this phone while streaming.
+    nonisolated let saveCopy: Bool
+    private var stopping = false
     private let serverURL: String
     private let streamKey: String
     private var scoreObject: ImageScreenObject?
@@ -48,7 +63,6 @@ final class LiveEngine {
     private var statusTask: Task<Void, Never>?
     private(set) var isRecording = false
     private var startedAt: Date?
-    private var recordingURL: URL?
     private let quality: Quality
     private var bitRate: LiveBitRate?
     private var connected = false
@@ -57,7 +71,8 @@ final class LiveEngine {
     /// The back camera, for pinch-to-zoom (zoom on the camera reaches the stream and the copy).
     private(set) var camera: AVCaptureDevice?
 
-    init(serverURL: String, streamKey: String, quality: String) {
+    init(serverURL: String, streamKey: String, quality: String, saveCopy: Bool) {
+        self.saveCopy = saveCopy
         self.serverURL = serverURL
         self.streamKey = streamKey
         self.quality = Quality.named(quality)
@@ -70,6 +85,13 @@ final class LiveEngine {
     var positionMs: Int {
         guard isRecording, let startedAt else { return 0 }
         return Int(Date().timeIntervalSince(startedAt) * 1000)
+    }
+
+    /// How much of the match is written to the phone, and whether it's being written right now.
+    /// Nil when not live or when no copy is kept.
+    var saveProgress: (seconds: Double, writing: Bool)? {
+        guard isRecording, saveCopy else { return nil }
+        return recorder.progress
     }
 
     /// Camera, microphone, overlays and encoders. Shows the preview; doesn't go live yet.
@@ -105,12 +127,10 @@ final class LiveEngine {
         }
         bitRate = strategy
         await stream.setBitRateStrategy(strategy)
-        // Write the local copy in 10-second pieces so a crash doesn't lose the match.
-        await recorder.setMovieFragmentInterval(10)
         watchHeat()
 
         await mixer.addOutput(stream)
-        await mixer.addOutput(recorder)
+        if saveCopy { await mixer.addOutput(recorder) }
         await mixer.addOutput(previewView)
         await mixer.startRunning()
     }
@@ -194,6 +214,7 @@ final class LiveEngine {
     }
 
     func toggle(orientation: AVCaptureVideoOrientation) async {
+        if stopping { return } // still closing the last video
         if isRecording {
             await stop()
         } else {
@@ -203,22 +224,13 @@ final class LiveEngine {
 
     private func goLive(orientation: AVCaptureVideoOrientation) async {
         await mixer.setVideoOrientation(orientation)
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("game-camera", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let url = dir.appendingPathComponent("loggerhead-game-\(Int(Date().timeIntervalSince1970 * 1000)).mp4")
-        RecordingMarker.set(url)
-        recordingURL = url
-        do {
-            try await recorder.startRecording(url, settings: StreamRecorder.defaultSettings)
-            isRecording = true
-            let now = Date()
-            startedAt = now
-            onRecordingStarted?(Int(now.timeIntervalSince1970 * 1000))
-        } catch {
-            RecordingMarker.clear(url)
-            recordingURL = nil
-            onRecordingStopped?(nil, 0, error.localizedDescription)
+        if saveCopy {
+            recorder.start(expectAudio: AVCaptureDevice.authorizationStatus(for: .audio) == .authorized)
         }
+        isRecording = true
+        let now = Date()
+        startedAt = now
+        onRecordingStarted?(Int(now.timeIntervalSince1970 * 1000))
         wantLive = true
         everLive = false
         await connect(attempt: 0)
@@ -269,28 +281,49 @@ final class LiveEngine {
     }
 
     func stop() async {
+        guard !stopping else { return }
+        stopping = true
+        defer { stopping = false }
+        // Keep going if the phone is locked or the app is left while the video is being closed.
+        let task = UIApplication.shared.beginBackgroundTask(withName: "Finish game video")
+        defer { if task != .invalid { UIApplication.shared.endBackgroundTask(task) } }
         wantLive = false
         connected = false
         statusTask?.cancel()
         statusTask = nil
+        let wasRecording = isRecording
+        let began = startedAt ?? Date()
+        let duration = wasRecording ? positionMsAt(Date()) : 0
+        isRecording = false
+        startedAt = nil
+        // Close the phone's copy first: ending the stream can take a while on a bad connection.
+        var output: PhoneRecorder.Output?
+        if wasRecording && saveCopy {
+            onRecordingFinishing?()
+            output = await recorder.stop()
+        }
         _ = try? await stream.close()
         try? await connection.close()
         onLive?("ended", "")
-        guard isRecording else { return }
-        isRecording = false
-        let duration = positionMsAt(Date())
-        do {
-            let url = try await recorder.stopRecording()
-            RecordingMarker.clear(url)
-            onRecordingStopped?(url, duration, nil)
-        } catch {
-            // Pieces written so far stay playable: hand over what's there.
-            let partial = recordingURL.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
-            if let partial { RecordingMarker.clear(partial) }
-            onRecordingStopped?(partial, partial == nil ? 0 : duration, error.localizedDescription)
+        guard wasRecording else { return }
+        var result = RecordingResult(startedAt: began, durationMs: duration)
+        if let output {
+            onRecordingFinishing?() // again: "ended" cleared the badge
+            let joined = await PhoneRecorder.join(output)
+            result.url = joined.url.map { GameVideos.finish($0, startedAt: began) }
+            result.extras = joined.extras
+            result.timeline = joined.timeline
+            if joined.url == nil {
+                result.message = output.error
+            } else if output.failures > 0 {
+                let times = output.failures == 1 ? "once" : "\(output.failures) times"
+                let why = output.error ?? "unknown reason"
+                var text = "Writing the video to this phone was interrupted \(times) (\(why)) and started again by itself. A few seconds may be missing there."
+                if !joined.extras.isEmpty { text += " It's saved as \(joined.extras.count + 1) videos." }
+                result.message = text
+            }
         }
-        recordingURL = nil
-        startedAt = nil
+        onRecordingStopped?(result)
     }
 
     private func positionMsAt(_ date: Date) -> Int {

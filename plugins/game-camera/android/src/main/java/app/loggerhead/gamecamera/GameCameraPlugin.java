@@ -110,6 +110,7 @@ public class GameCameraPlugin extends Plugin {
     // Live streaming (open with a stream target)
     private String liveEndpoint;
     private String liveQuality = "high";
+    private boolean liveSaveCopy = true;
     private String liveState = "";
     private LiveSession live;
     private SurfaceView liveView;
@@ -140,6 +141,7 @@ public class GameCameraPlugin extends Plugin {
             }
             liveEndpoint = url.endsWith("/") ? url + key : url + "/" + key;
             liveQuality = target.optString("quality", "high");
+            liveSaveCopy = target.optBoolean("saveCopy", true);
         }
         if (getPermissionState("camera") != PermissionState.GRANTED) {
             requestPermissionForAliases(new String[] { "camera", "microphone" }, call, "permissionsDone");
@@ -202,7 +204,7 @@ public class GameCameraPlugin extends Plugin {
                 if (root == null) buildView(activity);
                 activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 boolean withAudio = getPermissionState("microphone") == PermissionState.GRANTED;
-                live = new LiveSession(activity, liveEndpoint, LiveSession.Quality.named(liveQuality), withAudio, liveEvents);
+                live = new LiveSession(activity, liveEndpoint, LiveSession.Quality.named(liveQuality), withAudio, liveSaveCopy, liveEvents);
                 if (!live.prepare()) {
                     live.release();
                     live = null;
@@ -233,8 +235,8 @@ public class GameCameraPlugin extends Plugin {
             switch (state) {
                 case "connecting": setLiveBadge("Connecting…", Color.rgb(253, 186, 116)); break;
                 case "live": setLiveBadge("● LIVE", Color.rgb(248, 113, 113)); break;
-                case "reconnecting": setLiveBadge("Reconnecting… (still recording)", Color.rgb(253, 186, 116)); break;
-                case "failed": setLiveBadge("Not live (still recording)", Color.rgb(253, 186, 116)); break;
+                case "reconnecting": setLiveBadge(liveSaveCopy ? "Reconnecting… (still recording)" : "Reconnecting…", Color.rgb(253, 186, 116)); break;
+                case "failed": setLiveBadge(liveSaveCopy ? "Not live (still recording)" : "Not live", Color.rgb(253, 186, 116)); break;
                 default: setLiveBadge("", Color.WHITE); break;
             }
             JSObject data = new JSObject();
@@ -283,16 +285,22 @@ public class GameCameraPlugin extends Plugin {
         }
 
         @Override
-        public void onRecordingStopped(File file, long durationMs, String error) {
+        public void onRecordingStopped(Recordings.Video video, long durationMs, String error) {
             isRecording = false;
             updateRecordButton();
             if ("ended".equals(liveState) || "".equals(liveState)) setLiveBadge("", Color.WHITE);
             JSObject data = new JSObject();
-            if (file != null && file.exists() && file.length() > 0) {
-                data.put("state", "stopped");
-                data.put("path", file.getAbsolutePath());
-                data.put("uri", Uri.fromFile(file).toString());
+            if (!liveSaveCopy) {
+                data.put("state", "notSaved");
+                data.put("startedAt", startedAt);
                 data.put("durationMs", durationMs);
+            } else if (video != null) {
+                data.put("state", "stopped");
+                data.put("path", video.path);
+                data.put("uri", video.uri);
+                data.put("saved", video.saved);
+                // The file's own length, so a video that came out short shows as short.
+                data.put("durationMs", video.durationMs > 0 ? video.durationMs : durationMs);
                 data.put("startedAt", startedAt);
                 if (error != null) data.put("message", "Recording stopped early (" + error + ").");
             } else {
@@ -471,16 +479,17 @@ public class GameCameraPlugin extends Plugin {
     /** Videos left behind when the app closed mid-recording, finished and ready to save. */
     @PluginMethod
     public void recoverRecordings(PluginCall call) {
-        final File cache = getContext().getCacheDir();
+        final Context context = getContext();
         new Thread(() -> {
             com.getcapacitor.JSArray list = new com.getcapacitor.JSArray();
             try {
-                for (Recordings.Recovered r : Recordings.recover(cache)) {
+                for (Recordings.Recovered r : Recordings.recover(context)) {
                     JSObject item = new JSObject();
                     item.put("state", "stopped");
-                    item.put("path", r.file.getAbsolutePath());
-                    item.put("uri", Uri.fromFile(r.file).toString());
-                    item.put("durationMs", r.durationMs);
+                    item.put("path", r.video.path);
+                    item.put("uri", r.video.uri);
+                    item.put("saved", r.video.saved);
+                    item.put("durationMs", r.video.durationMs);
                     item.put("startedAt", r.startedAt);
                     item.put("recovered", true);
                     list.put(item);
@@ -716,7 +725,7 @@ public class GameCameraPlugin extends Plugin {
         recordButton.setOnClickListener(v -> {
             if (live != null) {
                 if (live.isRecording()) live.stop();
-                else live.start(Recordings.newLiveFile(getContext().getCacheDir()));
+                else live.start(Recordings.newLiveFile(getContext()));
                 return;
             }
             if (recording == null) startRecording();
@@ -776,7 +785,7 @@ public class GameCameraPlugin extends Plugin {
         }
         new AlertDialog.Builder(getActivity())
             .setTitle(live != null ? "End the live stream?" : "Stop recording?")
-            .setMessage(live != null ? "The stream ends. The video so far is kept on this phone." : "The video so far is kept.")
+            .setMessage(live != null ? (liveSaveCopy ? "The stream ends. The video so far is kept on this phone." : "The stream ends. No copy is kept on this phone.") : "The video so far is kept.")
             .setPositiveButton("Stop and close", (d, w) -> closeCamera())
             .setNegativeButton("Keep filming", null)
             .show();
@@ -803,7 +812,10 @@ public class GameCameraPlugin extends Plugin {
                 if (root == null) return;
                 if (live != null && live.isRecording()) {
                     long s = live.positionMs() / 1000;
-                    timerView.setText(String.format(Locale.US, "● %d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60));
+                    String time = String.format(Locale.US, "● %d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60);
+                    // Proof that the phone's copy is really being written.
+                    if (live.saveCopy) time += live.isSaving() ? "  ✓ saving to phone" : "  ⚠ NOT saving to phone";
+                    timerView.setText(time);
                 } else if (isRecording) {
                     long ms = recordedNanos / 1_000_000L + Math.min(1000, SystemClock.elapsedRealtime() - lastStatusAt);
                     long s = ms / 1000;

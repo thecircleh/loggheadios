@@ -111,6 +111,11 @@ export function MakingProgress({ progress, label }) {
 }
 
 // Finished video: preview, Save and Share. Saving shows clearly that it worked.
+// Where the camera puts game videos as they're filmed (result.saved).
+export const savedPlace = () => (isAndroid()
+  ? 'your gallery (Files › Movies › Loggerhead)'
+  : 'the Files app: On My iPhone (or iPad) › Loggerhead › Game Videos');
+
 export function VideoResult({ title, result, detail, onBack, backLabel, onStartOver }) {
   const [saveState, setSaveState] = useState('idle'); // idle | saving | saved | error
   const [saveError, setSaveError] = useState('');
@@ -141,7 +146,7 @@ export function VideoResult({ title, result, detail, onBack, backLabel, onStartO
   };
 
   const saveLabel = {
-    idle: isAndroid() ? 'Save to gallery' : 'Save to Photos',
+    idle: result.saved ? 'Also add to Photos' : isAndroid() ? 'Save to gallery' : 'Save to Photos',
     saving: 'Saving…',
     saved: '✓ Saved',
     error: 'Try saving again',
@@ -149,7 +154,7 @@ export function VideoResult({ title, result, detail, onBack, backLabel, onStartO
 
   return (
     <div className="card">
-      <p className="card-title" style={{ marginTop: 0 }}>✅ {title} is ready</p>
+      <p className="card-title" style={{ marginTop: 0 }}>✅ {title} is {result.saved ? 'saved on this phone' : 'ready'}</p>
       <video
         src={Capacitor.convertFileSrc(result.uri)}
         controls
@@ -157,16 +162,20 @@ export function VideoResult({ title, result, detail, onBack, backLabel, onStartO
         style={{ width: '100%', borderRadius: 10, background: '#000' }}
       />
       <p style={styles.muted}>{formatDuration(result.durationMs)}{detail ? ` · ${detail}` : ''}</p>
+      {result.saved && <p style={styles.muted}>It's in {savedPlace()}. Nothing else to do.</p>}
       <div style={styles.row}>
-        <button
-          type="button"
-          className="primary-button"
-          onClick={save}
-          disabled={saveState === 'saving' || saveState === 'saved'}
-          style={{ ...styles.btn, ...(saveState === 'saved' ? styles.savedBtn : null) }}
-        >
-          {saveLabel}
-        </button>
+        {/* Android: already in the gallery. iPhone: Photos is a second copy, for those who want it. */}
+        {!(result.saved && isAndroid()) && (
+          <button
+            type="button"
+            className="primary-button"
+            onClick={save}
+            disabled={saveState === 'saving' || saveState === 'saved'}
+            style={{ ...styles.btn, ...(saveState === 'saved' ? styles.savedBtn : null) }}
+          >
+            {saveLabel}
+          </button>
+        )}
         <button type="button" className="primary-button" onClick={share} style={{ ...styles.btn, background: '#2563eb' }}>
           Share
         </button>

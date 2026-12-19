@@ -1,8 +1,11 @@
 import type { PluginListenerHandle } from '@capacitor/core';
 
 export interface RecordingEvent {
-  /** finishing: a live recording is being turned into a playable MP4 (Android; can take a minute). */
-  state: 'started' | 'finishing' | 'stopped' | 'error';
+  /**
+   * finishing: the live recording is being turned into one playable MP4 (can take a minute).
+   * notSaved: a stream with saveCopy off ended, so there's no video.
+   */
+  state: 'started' | 'finishing' | 'stopped' | 'notSaved' | 'error';
   /** Filming phone's clock when recording began (ms since epoch). */
   startedAt?: number;
   /** Absolute file path of the video (stopped), for saving to the gallery. */
@@ -13,6 +16,12 @@ export interface RecordingEvent {
   message?: string;
   /** Left behind when the app closed mid-recording, found by recoverRecordings(). */
   recovered?: boolean;
+  /** Already on the phone where people can find it (iOS Files, Android gallery). */
+  saved?: boolean;
+  /** A piece that couldn't be joined to the main video, which follows as its own 'stopped'. */
+  extra?: boolean;
+  /** iOS live: where each piece of the video was in the match. More than one if writing was interrupted. */
+  pieces?: { atMs: number; durationMs: number }[];
 }
 
 export interface DeviceStatus {
@@ -43,13 +52,13 @@ export interface GameCameraPlugin {
   /**
    * Shows the full-screen camera over the app (asks for camera + microphone access).
    * With `stream`, the red button goes live (RTMP/RTMPS + stream key) and keeps a copy on the
-   * phone; the scoreboard and the Loggerhead tag are drawn into the video. `quality` sets the
+   * phone (unless `saveCopy` is false), written as it streams; the scoreboard and the Loggerhead tag are drawn into the video. `quality` sets the
    * stream's size and top bitrate (high 720p 2.5 Mbps, medium 720p 1.5 Mbps, low 480p 0.8 Mbps);
    * the bitrate then follows the connection. The camera shows the stream's health while live.
    * Pinching the screen zooms the camera (up to 8×), live or not; the zoom is in the stream and
    * the copy. A badge shows the zoom while it isn't 1×; tapping it goes back to 1×.
    */
-  open(options?: { stream?: { url: string; key: string; quality?: 'high' | 'medium' | 'low' } }): Promise<void>;
+  open(options?: { stream?: { url: string; key: string; quality?: 'high' | 'medium' | 'low'; saveCopy?: boolean } }): Promise<void>;
   /** Battery, free space and heat, for the checks before filming. */
   deviceStatus(): Promise<DeviceStatus>;
   /** Videos left behind when the app closed mid-recording, ready to save (camera must be closed). */

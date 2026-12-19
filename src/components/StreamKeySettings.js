@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { useAuth } from './AuthContext';
 import { getApiUrl } from '../utils/getApiUrl';
+import ConnectionNotice from './ConnectionNotice';
 import { canConnectFacebook, connectYouTube, disconnectYouTube, setFacebookPage, youtubeStatus } from '../utils/youtube';
 
 const API_URL = getApiUrl();
@@ -69,9 +70,10 @@ function YouTubeConnect({ token }) {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
         <strong>Connect YouTube <span style={{ fontWeight: 500, ...muted }}>(easiest)</span></strong>
         <span style={{ fontSize: 13, color: status?.connected ? '#166534' : 'var(--text-muted, #6b7280)' }}>
-          {status === null ? '…' : status.connected ? `✓ ${status.channelTitle || 'Connected'}` : 'Not connected'}
+          {status === null ? '…' : status.connected ? `✓ ${status.channelTitle || 'Connected'}` : status.needsReconnect ? 'Reconnect needed' : 'Not connected'}
         </span>
       </div>
+      <ConnectionNotice service="youtube" status={status} busy={busy} onReconnect={connect} showDays />
       <p style={{ margin: '4px 0 8px', ...muted }}>
         Sign in with Google once. Each time you go live, Loggerhead creates the YouTube stream with the
         match name, starts it, gives you the link to share, and ends it when you stop. No YouTube Studio,
@@ -82,7 +84,7 @@ function YouTubeConnect({ token }) {
           style={{ background: 'none', border: 'none', color: '#b91c1c', cursor: 'pointer', fontSize: 14, padding: 0 }}>
           {busy ? 'Disconnecting…' : 'Disconnect YouTube'}
         </button>
-      ) : (
+      ) : !status?.needsReconnect && (
         <button type="button" className="primary-button" style={{ width: 'auto' }} disabled={busy || status === null} onClick={connect}>
           {busy ? 'Opening…' : 'Connect YouTube'}
         </button>
@@ -169,7 +171,7 @@ function FacebookConnect({ token, canFacebook }) {
   };
 
   // Waiting on Meta App Review: show "Coming soon" unless they're an admin or tester, or already connected.
-  if (!canFacebook && status !== null && !status.connected) {
+  if (!canFacebook && status !== null && !status.connected && !status.needsReconnect) {
     return (
       <div style={{ padding: '10px 0', borderTop: '1px solid var(--border, #e5e7eb)' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
@@ -191,10 +193,11 @@ function FacebookConnect({ token, canFacebook }) {
     <div ref={boxRef} style={{ padding: '10px 0', borderTop: '1px solid var(--border, #e5e7eb)' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
         <strong>Connect Facebook</strong>
-        <span style={{ fontSize: 13, color: status?.pageName ? '#166534' : 'var(--text-muted, #6b7280)' }}>
-          {status === null ? '…' : status.pageName ? `✓ ${status.pageName}` : status.connected ? 'Choose a Page' : 'Not connected'}
+        <span style={{ fontSize: 13, color: status?.connected && status.pageName ? '#166534' : 'var(--text-muted, #6b7280)' }}>
+          {status === null ? '…' : status.needsReconnect ? 'Reconnect needed' : status.pageName ? `✓ ${status.pageName}` : status.connected ? 'Choose a Page' : 'Not connected'}
         </span>
       </div>
+      <ConnectionNotice service="facebook" status={status} busy={busy} onReconnect={connect} showDays />
       <p style={{ margin: '4px 0 8px', ...muted }}>
         Stream to a Facebook Page you manage, like your team's or club's Page. Each time you go live,
         Loggerhead creates the live video with the match name, gives you the link to share, and ends it
@@ -216,7 +219,7 @@ function FacebookConnect({ token, canFacebook }) {
           style={{ background: 'none', border: 'none', color: '#b91c1c', cursor: 'pointer', fontSize: 14, padding: 0 }}>
           {busy ? 'Working…' : 'Disconnect Facebook'}
         </button>
-      ) : (
+      ) : !status?.needsReconnect && (
         <button type="button" className="primary-button" style={{ width: 'auto' }} disabled={busy || status === null} onClick={connect}>
           {busy ? 'Opening…' : 'Connect Facebook'}
         </button>

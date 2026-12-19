@@ -198,7 +198,8 @@ export default function MatchModeSelector({
               !match.finalized;
             // Beach matches can't be resumed in Match Tracking
             const notBeach = !isMatchTrackingPage || !match.beachMode;
-            return compatible && notCurrent && notFinal && notBeach;
+            // Scheduled matches are started from Rosters & Matches, not resumed
+            return compatible && notCurrent && notFinal && notBeach && !match.isScheduled;
           })
           .sort((a, b) => {
             const da = new Date(a.updatedAt || a.timestamp || a.createdAt || 0);

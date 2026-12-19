@@ -5,7 +5,8 @@ import { io } from 'socket.io-client';
 import { GameCamera } from 'loggerhead-game-camera';
 import { useAuth } from './AuthContext';
 import { getApiUrl } from '../utils/getApiUrl';
-import { VideoResult, isAndroid, styles } from './clipStitcherShared';
+import { VideoResult, isAndroid, savedPlace, styles } from './clipStitcherShared';
+import ConnectionNotice from './ConnectionNotice';
 import { REEL_HANDOFF_KEY } from './HighlightReel';
 import { QUALITIES, checkConnection, deviceWarnings } from '../utils/streamCheck';
 import { trackFeature, trackFeatureLength } from '../utils/featureUsage';
@@ -53,6 +54,24 @@ const LIVE_TEXT = {
   reconnecting: 'Connection dropped: reconnecting (still recording on the phone)',
   failed: 'Not live (the video is still recording on the phone)',
   ended: 'Stream ended',
+};
+
+const SHORT_BY_MS = 20000; // a video this much shorter than the filming is missing something
+
+// Rally markers are the time since filming began. If writing the video was interrupted, the pieces
+// were joined without the gaps, so move each marker to where its moment is in the joined video.
+const alignMarkers = (markers, pieces) => {
+  if (!pieces || pieces.length < 2) return markers;
+  return markers.map((m) => {
+    let before = 0;
+    let at = 0;
+    for (const p of pieces) {
+      if (m.positionMs < p.atMs) break;
+      at = before + Math.min(m.positionMs - p.atMs, p.durationMs);
+      before += p.durationMs;
+    }
+    return { ...m, positionMs: Math.round(at) };
+  });
 };
 
 // Team names are saved with the season year ("Lakers 15 Elite (2026)"); the scoreboard leaves it off.
@@ -106,8 +125,8 @@ export default function GameCameraPage() {
       if (!found.length) return;
       setRecordings((prev) => [...found.map((r) => ({ ...r, markers: [] })), ...prev]);
       setMsg(found.length === 1
-        ? 'Recovered a video from filming that was interrupted (the app closed mid-recording). Save it below.'
-        : `Recovered ${found.length} videos from filming that was interrupted. Save them below.`);
+        ? 'Recovered a video from filming that was interrupted (the app closed mid-recording). It\'s below.'
+        : `Recovered ${found.length} videos from filming that was interrupted. They're below.`);
     }).catch(() => {});
   }, [isSubscriber]);
 
@@ -142,6 +161,7 @@ export default function GameCameraPage() {
   const recordingRef = useRef(false);
   const filmedRef = useRef(false); // recorded something while the camera was open (for the NPS moment)
   const markersRef = useRef([]);
+  const filmingRef = useRef({ from: 0, to: 0 }); // to check the finished video is as long as the filming
 
   // ── Score from the logging phone ──────────────────────────────────────────
   const handleScore = useCallback((next) => {
@@ -277,17 +297,33 @@ export default function GameCameraPage() {
         if (e.state === 'started') {
           recordingRef.current = true;
           markersRef.current = [];
+          filmingRef.current = { from: Date.now(), to: 0 };
         } else if (e.state === 'finishing') {
+          filmingRef.current.to = filmingRef.current.to || Date.now();
           setFinishing(true);
+        } else if (e.state === 'notSaved') {
+          // Streamed with "Keep a copy on this phone" off.
+          setFinishing(false);
+          recordingRef.current = false;
+          markersRef.current = [];
+          filmedRef.current = true;
+        } else if (e.state === 'stopped' && e.extra) {
+          // A piece that couldn't be joined to the main video, which comes next.
+          setRecordings((prev) => [...prev, { ...e, markers: [] }]);
         } else if (e.state === 'stopped') {
           setFinishing(false);
           recordingRef.current = false;
-          const rec = { ...e, markers: markersRef.current, matchId: linkRef.current?.matchId };
+          const { from, to } = filmingRef.current;
+          const missing = from ? (to || Date.now()) - from - (e.durationMs || 0) : 0;
+          const rec = { ...e, markers: alignMarkers(markersRef.current, e.pieces), matchId: linkRef.current?.matchId };
           markersRef.current = [];
           setRecordings((prev) => [...prev, rec]);
           trackFeature(token, 'film', { durationMs: e.durationMs || 0 });
           filmedRef.current = true;
           if (e.message) setMsg(e.message);
+          else if (missing > SHORT_BY_MS) {
+            setMsg(`This video is about ${Math.round(missing / 1000)} seconds shorter than the filming. If you streamed it, the full match is in the replay on YouTube or Facebook.`);
+          }
           if (rec.matchId) {
             axios.post(`${API_URL}/api/camera/recordings`, {
               matchId: rec.matchId, startedAt: rec.startedAt, durationMs: rec.durationMs, markers: rec.markers,
@@ -427,8 +463,8 @@ export default function GameCameraPage() {
       return b;
     } catch (err) {
       const data = err?.response?.data || {};
-      if (data.code === 'YT_RECONNECT' || data.code === 'YT_NOT_CONNECTED') setYt({ connected: false });
-      if (data.code === 'FB_RECONNECT' || data.code === 'FB_NOT_CONNECTED') setFb({ connected: false });
+      if (data.code === 'YT_RECONNECT' || data.code === 'YT_NOT_CONNECTED') setYt({ connected: false, needsReconnect: data.code === 'YT_RECONNECT' });
+      if (data.code === 'FB_RECONNECT' || data.code === 'FB_NOT_CONNECTED') setFb({ connected: false, needsReconnect: data.code === 'FB_RECONNECT' });
       setBroadcast(null);
       const text = data.message || (connService === 'facebook'
         ? "Couldn't create the Facebook live video. Check your connection and try again."
@@ -476,6 +512,7 @@ export default function GameCameraPage() {
     ? streamTarget.url.trim()
     : STREAM_TARGETS[streamTarget.platform]?.url || '';
   const streaming = streamTarget.on;
+  const saveCopy = streamTarget.saveCopy !== false; // keep the video on this phone while streaming
   streamPlatformRef.current = streamTarget.platform;
   const savedKey = accountKeys[streamTarget.platform]; // { last4 } when saved on the website
   // Connect YouTube / Connect Facebook (once a Page is chosen) are used unless they chose a
@@ -491,6 +528,10 @@ export default function GameCameraPage() {
   const ytMode = !!connService; // Loggerhead makes the broadcast (YouTube or Facebook)
   const useYtConnect = streaming && ytMode;
   if (useYtConnect) streamPlatformRef.current = `${connService}-connect`;
+  // The chosen service's sign-in stopped working (and they aren't using a stream key instead).
+  const mustReconnect = !streaming ? null
+    : streamTarget.platform === 'youtube' && yt?.needsReconnect && !streamTarget.useKey ? 'youtube'
+    : isFacebook && fb?.needsReconnect && !streamTarget.fbKey ? 'facebook' : null;
 
   const runCheck = async () => {
     setChecking(true);
@@ -505,6 +546,10 @@ export default function GameCameraPage() {
     setMsg('');
     setLive(null);
     setPreflight(null);
+    if (mustReconnect) {
+      setMsg(`Reconnect ${SERVICE_LABEL[mustReconnect]} first (at the top of this page). It takes about 30 seconds.`);
+      return;
+    }
     // Quality: what they picked, or what the connection check says (checked again if stale).
     let quality = streamTarget.quality && streamTarget.quality !== 'auto' ? streamTarget.quality : null;
     const warnings = [];
@@ -520,7 +565,7 @@ export default function GameCameraPage() {
       quality = result ? (result.quality === 'too-slow' ? 'low' : result.quality) : 'medium';
     }
     if (!force) {
-      warnings.push(...await deviceWarnings());
+      warnings.push(...await deviceWarnings({ saving: !streaming || saveCopy }));
       if (warnings.length) {
         setPreflight(warnings);
         return;
@@ -566,7 +611,7 @@ export default function GameCameraPage() {
       };
     }
     try {
-      await GameCamera.open(streaming ? { stream: { url, key, quality: quality || 'medium' } } : undefined);
+      await GameCamera.open(streaming ? { stream: { url, key, quality: quality || 'medium', saveCopy } } : undefined);
       setCameraOpen(true);
     } catch (err) {
       setMsg(err?.message || "Couldn't open the camera.");
@@ -634,6 +679,14 @@ export default function GameCameraPage() {
         to the logging phone to show the live score while you film and to mark every rally in the video.
       </p>
 
+      {/* Sign-ins that stopped working or run out soon, before anything else on the page. */}
+      {(yt?.needsReconnect || yt?.connected) && (
+        <ConnectionNotice service="youtube" status={yt} onReconnect={() => startConnect('youtube')} />
+      )}
+      {(fb?.needsReconnect || fb?.connected) && (
+        <ConnectionNotice service="facebook" status={fb} onReconnect={() => startConnect('facebook')} />
+      )}
+
       {latest && (
         <>
           <VideoResult
@@ -661,7 +714,15 @@ export default function GameCameraPage() {
             </button>
           )}
           {recordings.length > 1 && (
-            <p style={styles.muted}>{recordings.length} videos recorded this session. Saved videos are in your gallery.</p>
+            <>
+              <p style={{ ...styles.stepTitle, margin: '14px 0 8px' }}>Earlier videos</p>
+              {recordings.slice(0, -1).reverse().map((r) => (
+                <div key={r.path} style={{ marginBottom: 12 }}>
+                  <VideoResult title={r.recovered ? 'Recovered video' : 'Video'} result={r}
+                    detail={r.startedAt ? new Date(r.startedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : undefined} />
+                </div>
+              ))}
+            </>
           )}
           <div style={{ height: 14 }} />
         </>
@@ -735,6 +796,16 @@ export default function GameCameraPage() {
         </label>
         {streaming && (
           <>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 600, cursor: 'pointer', marginTop: 12 }}>
+              <input type="checkbox" checked={saveCopy} onChange={(e) => updateStream({ saveCopy: e.target.checked })}
+                style={{ width: 20, height: 20, flexShrink: 0 }} />
+              Save the video on this phone while streaming
+            </label>
+            <p style={{ ...styles.muted, fontSize: 12, margin: '4px 0 0' }}>
+              {saveCopy
+                ? `Written as you stream, so there's nothing to save afterwards. Find it in ${savedPlace()}. While you're live, the camera shows "✓" when it's saving and a warning if it isn't.`
+                : 'Off: the only copy is the replay on YouTube or Facebook, and highlight reels need a video.'}
+            </p>
             <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
               {Object.entries(STREAM_TARGETS).map(([key, t]) => (
                 <button key={key} type="button" onClick={() => updateStream({ platform: key })}
@@ -1023,7 +1094,7 @@ export default function GameCameraPage() {
             <ul style={{ ...styles.muted, paddingLeft: 18, fontSize: 12 }}>
               <li>The camera shows how the stream is doing: green is good, yellow is struggling, red means a weak
                 connection (the quality drops so the stream keeps going).</li>
-              <li>The score, the latest play and a Loggerhead tag are shown in the stream. A full-quality copy stays on this phone.</li>
+              <li>The score, the latest play and a Loggerhead tag are shown in the stream. {saveCopy ? 'A full-quality copy stays on this phone.' : ''}</li>
               <li>Check your event's rules first: some tournaments sell exclusive streaming rights and don't allow other streams.</li>
               <li>Streaming uses about 1.2 GB of data an hour and a lot of battery. Wi-Fi and a power bank help.</li>
               <li>Keys saved on the website are stored encrypted on your account. A key pasted here stays on this phone.</li>
@@ -1064,13 +1135,13 @@ export default function GameCameraPage() {
               : fbKeyMode
               ? 'Tap the red button to start sending and recording, then click Go live in Live Producer (or let a scheduled live video start by itself). Tap again to stop.'
               : 'Tap the red button to go live and start recording; tap again to end the stream.')
-            : 'Tap the red button to start and stop.'} Each recording is kept on this phone until you save or share it.</li>
+            : 'Tap the red button to start and stop.'}{streaming && !saveCopy ? '' : ` Each video is saved on this phone, in ${savedPlace()}. They're big, so delete old ones there.`}</li>
         </ul>
       </div>
 
       {live && LIVE_TEXT[live.state] && (
         <p style={{ ...styles.muted, marginTop: 12, fontWeight: 700, color: live.state === 'live' ? '#b91c1c' : undefined }}>
-          {LIVE_TEXT[live.state]}{live.message ? ` (${live.message})` : ''}
+          {saveCopy ? LIVE_TEXT[live.state] : LIVE_TEXT[live.state].replace(/ \((still|the video is still)[^)]*\)/, '').replace(/: reconnecting.*$/, ': reconnecting…')}{live.message ? ` (${live.message})` : ''}
         </p>
       )}
       {finishing && <p style={{ ...styles.muted, marginTop: 12, fontWeight: 700 }}>Finishing the video… (a long match can take a minute)</p>}

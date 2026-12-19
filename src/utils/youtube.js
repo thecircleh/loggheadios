@@ -25,6 +25,7 @@ export const YT_PRIVACY = {
   private: 'Private (only you)',
 };
 
+// Both also answer needsReconnect (the sign-in stopped working), expiresAt and daysLeft (null: no end date).
 // YouTube: { connected, channelTitle }. Facebook: { connected, name, pages: [{ id, name }], pageId, pageName }.
 export async function youtubeStatus(token, service = 'youtube') {
   const { data } = await axios.get(api(service, '/status'), auth(token));

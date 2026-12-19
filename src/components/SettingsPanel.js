@@ -131,6 +131,7 @@ const SettingsPanel = ({
   onRecallBench,
   handleNewMatch,
   resetMatchStateOnly, 
+  onMatchLimit,
   saveMatchData,
   setSubstitutionLog,
   setActionLog,
@@ -189,6 +190,7 @@ const SettingsPanel = ({
   const previousUserIdRef = useRef(null);
   const [matchAssignments, setMatchAssignments] = useState({});
   const [editingMatch, setEditingMatch] = useState(null);
+  const [editWhen, setEditWhen] = useState({ date: '', time: '' }); // scheduled matches only
   const [searchPlayerName, setSearchPlayerName] = useState('');
   const [showExternalSearch, setShowExternalSearch] = useState(false);
   const [showTeamNameBuilder, setShowTeamNameBuilder] = useState(false);
@@ -204,12 +206,13 @@ const SettingsPanel = ({
     return true;
   };
 
-  // ?open=scheduled|inProcess|final (from the home page) opens that Saved Matches list.
+  // ?open=scheduled|inProcess|final (from the home page) opens that Saved Matches list;
+  // ?open=schedule opens the form to schedule a match.
   const [openSections, setOpenSections] = useState(() => {
     const open = new URLSearchParams(window.location.search).get('open');
     return {
       teamRoster: false,
-      matchSettings: false,
+      matchSettings: open === 'schedule',
       startMatch: false,
       scheduled: open === 'scheduled',
       inProcess: open === 'inProcess',
@@ -217,9 +220,10 @@ const SettingsPanel = ({
     };
   });
   useEffect(() => {
-    if (!new URLSearchParams(window.location.search).get('open')) return;
+    const open = new URLSearchParams(window.location.search).get('open');
+    if (!open) return;
     const t = setTimeout(() => {
-      document.getElementById('saved-matches')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      document.getElementById(open === 'schedule' ? 'schedule-match' : 'saved-matches')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 400);
     return () => clearTimeout(t);
   }, []);
@@ -446,6 +450,12 @@ const SettingsPanel = ({
 
   const handleEditMatch = (match) => {
     setEditingMatch(match);
+    const when = match.isScheduled && match.scheduledFor ? new Date(match.scheduledFor) : null;
+    const two = (n) => String(n).padStart(2, '0');
+    setEditWhen({
+      date: when ? `${when.getFullYear()}-${two(when.getMonth() + 1)}-${two(when.getDate())}` : '',
+      time: when ? `${two(when.getHours())}:${two(when.getMinutes())}` : '',
+    });
     setEditFormData({
       opponentName: match.opponentName || '',
       eventName: match.eventName || '',
@@ -459,21 +469,33 @@ const SettingsPanel = ({
   
   const handleSaveEditedMatch = async () => {
     if (!editingMatch) return;
+
+    const changes = { ...editFormData };
+    if (editingMatch.isScheduled) {
+      if (!editWhen.date) {
+        alert('Pick a match date.');
+        return;
+      }
+      changes.scheduledFor = new Date(`${editWhen.date}T${editWhen.time || '09:00'}:00`).toISOString();
+    }
     
     try {
-      await axios.put(`${API_URL}/api/matches/${editingMatch._id}`, editFormData, {
+      await axios.put(`${API_URL}/api/matches/${editingMatch._id}`, changes, {
         headers: { Authorization: `Bearer ${token}` }
       });
       
       setSavedMatches(prev => 
-        prev.map(m => m._id === editingMatch._id ? { ...m, ...editFormData } : m)
+        prev.map(m => m._id === editingMatch._id ? { ...m, ...changes } : m)
+      );
+      setScheduledMatches(prev =>
+        prev.map(m => m._id === editingMatch._id ? { ...m, ...changes } : m)
       );
       
       setEditingMatch(null);
       alert('Match updated successfully!');
     } catch (err) {
       console.error('Failed to update match:', err);
-      alert(err.response?.data?.message || 'Failed to update match. Please try again.');
+      alert(err.response?.data?.message || err.response?.data?.error || 'Failed to update match. Please try again.');
     }
   };
 
@@ -1272,6 +1294,8 @@ const canJoin = isOwner || hasPremium || canJoinAsNonPremium;
         navigate("/stat-book?collab=true", { replace: true });
       } else if (mode === "gameflow" || mode === "classic") {
         navigate("/classic", { replace: true });
+      } else if (match.beachMode) {
+        navigate("/stat-book", { replace: true }); // beach has no Match Tracking
       } else {
         navigate("/match-tracking", { replace: true });
       }
@@ -1283,9 +1307,12 @@ const canJoin = isOwner || hasPremium || canJoinAsNonPremium;
   }
 };
 
+const startingMatchRef = useRef(false);
 const handleStartScheduledMatch = async (match, mode) => {
+  if (startingMatchRef.current) return; // a second tap while the first is starting
   if (blockBeachForNonSubscriber(match.teamName)) return;
   if (!validateRosteredTeam()) return;
+  startingMatchRef.current = true;
   
   try {
     const res = await axios.put(
@@ -1301,42 +1328,48 @@ const handleStartScheduledMatch = async (match, mode) => {
     );
 
     const updated = res.data;
-	setOpponentName(updated.opponentName || match.opponentName || "Opponent");
 
-setMatchSettings((prev) => ({
-  ...prev,
-  teamName: updated.teamName || match.teamName,
-  opponentName: updated.opponentName || match.opponentName || "Opponent",
-  eventName: updated.eventName || match.eventName || "",
-  location: updated.location || match.location || "",
-  currentSet: updated.currentSet || 1,
-  totalSets: updated.totalSets || match.totalSets || 3,
-  playAllSets: updated.playAllSets ?? match.playAllSets ?? false,
-  pointsNonDeciding: updated.pointsNonDeciding || match.pointsNonDeciding || 25,
-  pointsDeciding: updated.pointsDeciding || match.pointsDeciding || 15,
-  mode,
-  _id: updated._id || match._id,
-}));
-
-    // ✅ IMPORTANT: await resume so currentMatchId is set BEFORE leaving settings
-    await handleResumeMatch(updated);
-
-    // ✅ IMPORTANT: wipe in-memory UI state so Express starts clean
-    if (typeof resetMatchStateOnly === "function") {
-      resetMatchStateOnly();
-    }
-
-    // Now go to the right mode
-    if (mode === "classic") navigate("/classic", { replace: true });
-    if (mode === "statbook") navigate("/stat-book", { replace: true });
-    if (mode === "collab") navigate("/stat-book?collab=true", { replace: true });
-    if (mode === "match") navigate("/match-tracking", { replace: true });
-
+    // Start clean, with this match's own settings. Building on the previous match's settings
+    // carried over its beach court, shared scoring, set scores and who was on court.
+    // All in one step with the new match ID, so nothing is saved to the previous match.
+    setOpponentName(updated.opponentName || "Opponent");
+    if (typeof resetMatchStateOnly === "function") resetMatchStateOnly(!!updated.beachMode);
+    setMatchSettings({
+      teamName: updated.teamName || match.teamName,
+      opponentName: updated.opponentName || "Opponent",
+      eventName: updated.eventName || "",
+      location: updated.location || "",
+      currentSet: 1,
+      totalSets: updated.totalSets || 3,
+      playAllSets: !!updated.playAllSets,
+      pointsNonDeciding: updated.pointsNonDeciding || 25,
+      pointsDeciding: updated.pointsDeciding || 15,
+      mode: updated.mode,
+      beachMode: !!updated.beachMode,
+      collaborativeMode: updated.collaborativeMode,
+      userId: updated.userId,
+      _id: updated._id,
+    });
+    await handleResumeMatch(updated); // opens it in the right mode
   } catch (err) {
     console.error("Failed to start scheduled match", err);
-    alert("Could not start scheduled match.");
+    const data = err.response?.data;
+    if (data?.error === "MATCH_LIMIT_REACHED" && onMatchLimit) {
+      onMatchLimit(data.mode, data.message); // offers a one-time key or Premium
+      return;
+    }
+    alert(data?.message || data?.error || "Could not start the match. Check your connection and try again.");
+  } finally {
+    startingMatchRef.current = false;
   }
 };
+
+// "Enter an Opponent" is only the empty field's placeholder text
+const cleanOpponent = (name) => {
+  const text = String(name || "").trim();
+  return !text || text === "Enter an Opponent" ? "Opponent" : text;
+};
+const isMyMatch = (match) => String(match.userId) === String(user?.id || user?._id);
 
 const handleScheduleMatch = async () => {
   if (!selectedTeam) {
@@ -1355,7 +1388,7 @@ const handleScheduleMatch = async () => {
   
   // --- prevent duplicate scheduled match: same team + opponent + date/time ---
 const normalizeOpponent = (s) => (s || "").trim().toLowerCase();
-const opponentKey = normalizeOpponent(opponentName || "Opponent");
+const opponentKey = normalizeOpponent(cleanOpponent(opponentName));
 
 // use epoch minutes to avoid ms/seconds differences
 const whenKey = Math.floor(when.getTime() / 60000);
@@ -1390,14 +1423,14 @@ if (isDup) {
         : ""),
 
     teamName: selectedTeam,
-    opponentName: opponentName || "Opponent",
+    opponentName: cleanOpponent(opponentName),
     eventName,
     location,
     currentSet: 1,
-    totalSets:         isCurrentTeamBeach ? 3 : maxSets,
+    totalSets:         isCurrentTeamBeach ? 3 : (Number(maxSets) || 3),
     playAllSets:       isCurrentTeamBeach ? false : playAllSets,
-    pointsNonDeciding: isCurrentTeamBeach ? 21 : pointsNonDeciding,
-    pointsDeciding:    isCurrentTeamBeach ? 15 : pointsDeciding,
+    pointsNonDeciding: isCurrentTeamBeach ? 21 : (Number(pointsNonDeciding) || 25),
+    pointsDeciding:    isCurrentTeamBeach ? 15 : (Number(pointsDeciding) || 15),
     beachMode: isCurrentTeamBeach,   // inherited from the team, like every other match
     ourScore: 0,
     opponentScore: 0,
@@ -1441,8 +1474,9 @@ if (isDup) {
 
     setScheduleDate("");
     setScheduleTime("");
+    setOpenSections((prev) => ({ ...prev, scheduled: true }));
 
-    alert("Match scheduled!");
+    alert("Match scheduled! It's in Scheduled Matches, under Saved Matches.");
   } catch (err) {
     console.error("Failed to schedule match:", err);
     alert("Could not schedule match. Please try again.");
@@ -1501,6 +1535,28 @@ if (isDup) {
           <h2 style={styles.modalTitle}>Edit Match Settings</h2>
           
           <div style={styles.editForm}>
+            {editingMatch.isScheduled && (
+              <>
+                <div style={styles.formField}>
+                  <label style={styles.formLabel}>Date</label>
+                  <input
+                    type="date"
+                    value={editWhen.date}
+                    onChange={(e) => setEditWhen(prev => ({ ...prev, date: e.target.value }))}
+                    style={styles.formInput}
+                  />
+                </div>
+                <div style={styles.formField}>
+                  <label style={styles.formLabel}>Time</label>
+                  <input
+                    type="time"
+                    value={editWhen.time}
+                    onChange={(e) => setEditWhen(prev => ({ ...prev, time: e.target.value }))}
+                    style={styles.formInput}
+                  />
+                </div>
+              </>
+            )}
             <div style={styles.formField}>
               <label style={styles.formLabel}>Opponent</label>
               <input
@@ -1685,6 +1741,7 @@ if (isDup) {
       setScheduledMatches((prev) => prev.filter((m) => m._id !== matchId));
     } catch (err) {
       console.error("Failed to delete match", err);
+      alert(err.response?.data?.error || "Could not delete the match. Check your connection and try again.");
     }
   };
 
@@ -1715,9 +1772,14 @@ const inProcessModeCount = inProcessMatches.reduce((acc, m) => {
 }, {});
 const wins = finalMatches.filter(m => m.ourSetsWon > m.opponentSetsWon).length;
 const losses = finalMatches.filter(m => m.opponentSetsWon > m.ourSetsWon).length;
-const nextScheduled = scheduledMatches
-  .filter(m => m.scheduledFor)
-  .sort((a, b) => new Date(a.scheduledFor) - new Date(b.scheduledFor))[0];
+// Soonest first; matches whose day has passed go last.
+const startOfToday = new Date(new Date().toDateString()).getTime();
+const scheduledTime = (m) => new Date(m.scheduledFor || 0).getTime();
+const isPastDay = (m) => scheduledTime(m) < startOfToday;
+const sortedScheduled = [...scheduledMatches].sort(
+  (a, b) => (isPastDay(a) - isPastDay(b)) || (scheduledTime(a) - scheduledTime(b))
+);
+const nextScheduled = sortedScheduled.find((m) => !isPastDay(m));
 
 
   const gridContainerStyle = {
@@ -3110,26 +3172,31 @@ const nextScheduled = scheduledMatches
         )}
 
         {/* ── Schedule ── */}
-        <div style={{ marginTop: 20, paddingTop: 16, borderTop: '1px solid #f3f4f6' }}>
-          <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#6B7280', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 8 }}>Schedule (optional)</label>
-          <div style={{ display: 'flex', gap: 8 }}>
+        <div id="schedule-match" style={{ marginTop: 20, paddingTop: 16, borderTop: '1px solid #f3f4f6' }}>
+          <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#6B7280', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 8 }}>Schedule for later (optional)</label>
+          <div style={{ fontSize: 13, color: '#6b7280', marginBottom: 8 }}>
+            Uses the opponent, event and rules above. Pick a date and time; with no time it's saved as 9:00 AM.
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
             <input
               type="date"
               value={scheduleDate}
               onChange={(e) => setScheduleDate(e.target.value)}
-              style={{ ...inputStyle, flex: 1 }}
+              aria-label="Match date"
+              style={{ ...inputStyle, flex: '1 1 130px', minWidth: 0 }}
             />
             <input
               type="time"
               value={scheduleTime}
               onChange={(e) => setScheduleTime(e.target.value)}
-              style={{ ...inputStyle, flex: 1 }}
+              aria-label="Match time"
+              style={{ ...inputStyle, flex: '1 1 110px', minWidth: 0 }}
             />
             <button
               onClick={handleScheduleMatch}
               style={{ ...styles.secondaryButton, whiteSpace: 'nowrap' }}
             >
-              Save
+              Schedule Match
             </button>
           </div>
         </div>
@@ -3422,11 +3489,13 @@ const nextScheduled = scheduledMatches
       </p>
     ) : (
       <ul style={{ listStyle: 'none', padding: 0 }}>
-        {scheduledMatches.map((match) => (
+        {sortedScheduled.map((match) => (
           <li
             key={match._id}
             style={{
               display: 'flex',
+              flexWrap: 'wrap',
+              gap: '4px 12px',
               justifyContent: 'space-between',
               alignItems: 'center',
               padding: '10px',
@@ -3438,14 +3507,20 @@ const nextScheduled = scheduledMatches
             <span style={{ fontSize: '14px' }}>
               {match.teamName} vs {match.opponentName}{' '}
               {match.scheduledFor
-                ? `(${new Date(match.scheduledFor).toLocaleString()})`
+                ? `(${new Date(match.scheduledFor).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })})`
                 : ''}
+              {isPastDay(match) && <strong style={{ color: '#b45309' }}> · Date passed</strong>}
             </span>
 			  <span style={styles.matchOwnerInfo}>
-    Match Scheduled by: {match.userDisplayName || match.userEmail || 'A Former User'}
+    Match Scheduled by: {match.userDisplayName || match.userEmail || 'A teammate'}
   </span>
+            {!isMyMatch(match) ? (
+              <div style={{ fontSize: 13, color: '#6b7280', marginTop: 8 }}>
+                Only the person who scheduled it can start, edit or delete it.
+              </div>
+            ) : (
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
-              <button
+              {!beachTeams.includes(match.teamName) && <button
                 onClick={() => handleStartScheduledMatch(match, 'match')}
                 disabled={(!selectedTeam || !benchPlayers || benchPlayers.length === 0)}
                 style={{
@@ -3458,7 +3533,7 @@ const nextScheduled = scheduledMatches
               >
                 <LightningIcon size={13} color='#fff' />
                 <span>Match Tracking</span>
-              </button>
+              </button>}
 
               <button
                 onClick={() => handleStartScheduledMatch(match, 'statbook')}
@@ -3491,6 +3566,16 @@ const nextScheduled = scheduledMatches
               </button>
 
               <button
+                onClick={() => handleEditMatch(match)}
+                style={{
+                  padding: '7px 12px', fontSize: 13, fontWeight: 700, background: '#fff',
+                  color: '#374151', border: '1.5px solid #e5e7eb', borderRadius: 8, cursor: 'pointer',
+                }}
+              >
+                Edit
+              </button>
+
+              <button
                 onClick={() => handleDeleteMatch(match._id)}
                 style={{
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -3503,6 +3588,7 @@ const nextScheduled = scheduledMatches
                 <DeleteIcon size={14} color='#dc2626' />
               </button>
             </div>
+            )}
           </li>
         ))}
       </ul>
