@@ -345,13 +345,14 @@ const SubscriptionButtons = ({ isNative }) => {
 
   const hasPremium = !!derivedHasPremium;
 
-  // Quick subscribe from the home page: /profile?section=subscription&buy=monthly opens the
-  // store's purchase sheet for that plan as soon as the store is ready (apps only).
+  // Quick buy: /profile?section=subscription&buy=monthly (home page) or &buy=matchKey /
+  // &buy=statbookKey (daily limit reached) opens the store's purchase sheet for that product
+  // as soon as the store is ready (apps only).
   const autoBuyDone = useRef(false);
   useEffect(() => {
     if (!isNative || autoBuyDone.current || !initialized || hasPremium) return;
     const params = new URLSearchParams(window.location.search);
-    const plan = APPLE_SUBSCRIPTION_PLANS.find((p) => p.key === params.get("buy"));
+    const plan = [...APPLE_SUBSCRIPTION_PLANS, ...APPLE_ONETIME_PRODUCTS].find((p) => p.key === params.get("buy"));
     if (!plan) return;
     autoBuyDone.current = true;
     params.delete("buy");
@@ -605,6 +606,10 @@ const premiumValueStack = useMemo(() => {
 
   if (isNative) {
     const busy = purchasing || restoring;
+    const isAndroid = window.Capacitor?.getPlatform?.() === "android";
+    const unusedKeys = (user?.matchKeys || []).filter(
+      (k) => !k.used && (!k.expiresAt || new Date(k.expiresAt) > new Date())
+    );
     const btnBase = {
       display: "block", width: "100%", padding: "14px 16px", borderRadius: 12,
       border: "none", fontSize: 16, fontWeight: 700, cursor: busy ? "default" : "pointer",
@@ -616,14 +621,26 @@ const premiumValueStack = useMemo(() => {
           <h2 style={styles.headline}>{hasPremium ? "You're on Premium." : "Subscribe"}</h2>
           <div style={styles.subHeadline}>
             {hasPremium
-              ? "Manage or cancel your subscription in iOS Settings → Apple ID → Subscriptions."
-              : "Choose a plan. Billed through Apple. Cancel anytime in iOS Settings."}
+              ? isAndroid
+                ? "Manage or cancel your subscription in Google Play → Payments & subscriptions."
+                : "Manage or cancel your subscription in iOS Settings → Apple ID → Subscriptions."
+              : isAndroid
+                ? "Choose a plan. Billed through Google Play. Cancel anytime in Google Play."
+                : "Choose a plan. Billed through Apple. Cancel anytime in iOS Settings."}
           </div>
         </div>
 
         {iapError && (
           <div style={{ ...styles.banner, background: "rgba(255,59,48,0.08)", border: "1px solid rgba(255,59,48,0.25)", color: "#c00", marginBottom: 12 }}>
             {iapError}
+          </div>
+        )}
+
+        {!hasPremium && unusedKeys.length > 0 && (
+          <div style={{ ...styles.banner, background: "rgba(52,199,89,0.10)", border: "1px solid rgba(52,199,89,0.35)", color: "#166534", marginBottom: 12 }}>
+            You have {unusedKeys.length === 1
+              ? `a ${unusedKeys[0].mode === "statbook" ? "Stat Book" : "Match Tracking"} key`
+              : `${unusedKeys.length} match keys`} ready. Just start your match: it's used automatically once today's free match is gone.
           </div>
         )}
 

@@ -2912,13 +2912,22 @@ const handleBuyMatchKey = useCallback(async () => {
     setMatchAccessError("Unable to determine which match key to purchase.");
     return;
   }
+  const keyMode = String(pendingMatchMode).toLowerCase().includes("stat") ? "statbook" : "match";
+
+  // In the apps, buy the App Store / Google Play key: the subscription page opens the store's
+  // purchase sheet for it. Stripe checkout is for the website only.
+  if (window.Capacitor?.isNativePlatform?.()) {
+    setShowMatchAccessModal(false);
+    navigate(`/profile?section=subscription&buy=${keyMode === "statbook" ? "statbookKey" : "matchKey"}`);
+    return;
+  }
 
   try {
     const res = await axios.post(
       `${API_URL}/api/billing/create-checkout-session`,
       {
         purchaseType: "match_key",
-        mode: pendingMatchMode,
+        matchMode: keyMode,
       },
       {
         headers: { Authorization: `Bearer ${token}` },
@@ -2933,7 +2942,7 @@ const handleBuyMatchKey = useCallback(async () => {
       err?.response?.data?.error || "Unable to start key checkout."
     );
   }
-}, [pendingMatchMode, token]);
+}, [pendingMatchMode, token, navigate]);
 
 
 const handleNewMatch = useCallback(async (newSettings) => {
@@ -5137,7 +5146,7 @@ if (location.pathname === "/match-tracking") {
             fontWeight: 700,
           }}
         >
-          Buy {pendingMatchMode === "statbook" ? "Stat Book" : "Match Tracking"} Key
+          Buy {String(pendingMatchMode || "").toLowerCase().includes("stat") ? "Stat Book" : "Match Tracking"} Key
         </button>
 
         <button
