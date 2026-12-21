@@ -10,6 +10,7 @@ import {
 } from './reelPlays';
 import { ReelPreview } from './HighlightReel';
 import { MakingProgress, formatDuration, isAndroid, styles } from './clipStitcherShared';
+import { addReel, updateReel, forgetVideos } from './myPlayerReels';
 
 // "Keep only my player's plays" for Film a Match. The whole match is filmed as usual; afterwards
 // the player's plays are found with the final Stat Book stats and saved as one video, and then
@@ -118,12 +119,14 @@ export function MyPlayerSetup({ value, onChange, matchId, token, keepsVideo }) {
 }
 
 // After filming: find the plays, save them as one video, then offer to delete the full video.
-export function MyPlayerPlays({ value, onChange, recordings, token, cameraOpen, onDeleted, onFixTiming }) {
+// Also used by the Highlight Reel page to remake a saved one: initial brings back its "Start 5s
+// earlier" and left-out plays, and onSaved is told when the list of saved videos changes.
+export function MyPlayerPlays({ value, onChange, recordings, token, cameraOpen, onDeleted, onFixTiming, initial, onSaved }) {
   const [match, setMatch] = useState(null);
   const [loading, setLoading] = useState(false);
   const [previewIndex, setPreviewIndex] = useState(0);
-  const [earlier, setEarlier] = useState({}); // plays to start sooner, by playKey
-  const [leftOut, setLeftOut] = useState([]); // playKeys
+  const [earlier, setEarlier] = useState(initial?.earlier || {}); // plays to start sooner, by playKey
+  const [leftOut, setLeftOut] = useState(initial?.leftOut || []); // playKeys
   const [making, setMaking] = useState(false);
   const [progress, setProgress] = useState(0);
   // Finished: { path, uri, durationMs, plays, who, saved, complete, videos: the recordings it came from }
@@ -194,6 +197,15 @@ export function MyPlayerPlays({ value, onChange, recordings, token, cameraOpen, 
         complete: (res.durationMs || 0) >= reelMs * 0.9, // nothing cut out of it
       };
       setReel(made);
+      // Remembered on this phone so the Highlight Reel page can show it and remake it later.
+      addReel({
+        id: res.path, createdAt: Date.now(), matchId,
+        matchName: match ? `${match.teamName || ''} vs ${match.opponentName || 'Opponent'}`.trim() : '',
+        who, player: value.player, types: value.types, length: value.length, earlier, leftOut,
+        plays: placed.length, durationMs: res.durationMs || 0, path: res.path, uri: res.uri,
+        saved: false, complete: made.complete, videos,
+      });
+      onSaved?.();
       trackFeature(token, 'highlight', { durationMs: res.durationMs || 0, detail: `my player, ${placed.length} plays` });
       await saveReel(made);
     } catch (err) {
@@ -210,6 +222,8 @@ export function MyPlayerPlays({ value, onChange, recordings, token, cameraOpen, 
     try {
       await ClipStitcher.saveToGallery({ path: made.path });
       setReel({ ...made, saved: true });
+      updateReel(made.path, { saved: true });
+      onSaved?.();
     } catch (err) {
       setMsg(`${err?.message || "Couldn't save the plays."} Your full video is safe.`);
     }
@@ -234,7 +248,19 @@ export function MyPlayerPlays({ value, onChange, recordings, token, cameraOpen, 
     const left = reel.videos.filter((r) => !gone.includes(r.path));
     setReel({ ...reel, videos: left, deleted: left.length === 0 });
     if (error) setMsg(`Couldn't delete the full video (${error}). You can delete it yourself in ${isAndroid() ? 'Google Photos' : 'the Files app'}.`);
-    if (gone.length) onDeleted(gone);
+    if (gone.length) {
+      forgetVideos(gone);
+      onSaved?.();
+      onDeleted(gone);
+    }
+  };
+
+  // Back to the settings and previews, with the same choices, to make it again.
+  const tryAgain = () => {
+    setReel(null);
+    setConfirming(false);
+    setMsg('');
+    load();
   };
 
   if (reel) {
@@ -259,6 +285,19 @@ export function MyPlayerPlays({ value, onChange, recordings, token, cameraOpen, 
             Share
           </button>
         </div>
+        {!reel.deleted && (
+          <button type="button" className="primary-button" style={{ marginTop: 10, background: '#475569' }}
+            onClick={tryAgain}>
+            Try different settings
+          </button>
+        )}
+        {!reel.deleted && (
+          <p style={styles.muted}>
+            Want longer clips or other plays? Tap Try different settings and save again. You can do that until you
+            delete the full video, here or later in Profile › Highlight Reel. Each save adds a new copy to{' '}
+            {isAndroid() ? 'your gallery' : 'Photos'}, so delete the ones you don't want there.
+          </p>
+        )}
         {reel.deleted ? (
           <p style={styles.muted}>The full video is deleted. Only the plays are on this phone.</p>
         ) : reel.saved && reel.complete ? (
@@ -266,8 +305,8 @@ export function MyPlayerPlays({ value, onChange, recordings, token, cameraOpen, 
             <div style={styles.lineUpBox}>
               <p style={{ margin: 0, fontWeight: 700 }}>Delete {full}?</p>
               <p style={styles.muted}>
-                Watch the plays above first. This can't be undone, and no more plays or highlight reels can be made from
-                {reel.videos.length > 1 ? ' them' : ' it'}. Copies you added to Photos, and the YouTube or Facebook replay, aren't touched.
+                Watch the plays above first. This can't be undone, and you can't try different settings or make highlight
+                reels from {reel.videos.length > 1 ? 'them' : 'it'} after this. Copies you added to Photos, and the YouTube or Facebook replay, aren't touched.
               </p>
               <div style={styles.row}>
                 <button type="button" className="primary-button" style={{ ...styles.btn, background: '#b91c1c' }}
@@ -287,12 +326,6 @@ export function MyPlayerPlays({ value, onChange, recordings, token, cameraOpen, 
         ) : reel.saved ? (
           <p style={styles.warn}>This video came out shorter than expected, so check it. The full video is kept.</p>
         ) : null}
-        {!reel.deleted && (
-          <button type="button" style={{ ...styles.link, display: 'block' }}
-            onClick={() => { setReel(null); setConfirming(false); setMsg(''); load(); }}>
-            ← Change plays
-          </button>
-        )}
         {msg && <p style={styles.warn}>{msg}</p>}
       </div>
     );

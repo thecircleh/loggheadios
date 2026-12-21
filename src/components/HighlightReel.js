@@ -13,6 +13,7 @@ import {
 import {
   useClipPicker, pickMessage, PickProgress, MakingProgress, VideoResult, formatDuration, styles,
 } from './clipStitcherShared';
+import MyPlayerReelList from './MyPlayerReelList';
 
 const API_URL = getApiUrl();
 
@@ -50,6 +51,7 @@ export default function HighlightReel() {
   const [progress, setProgress] = useState(0);
   const [result, setResult] = useState(null);
   const [msg, setMsg] = useState('');
+  const [remaking, setRemaking] = useState(false); // remaking a saved "my player's plays" video
   const picker = useClipPicker();
   const progressRef = useRef(null);
 
@@ -253,8 +255,19 @@ export default function HighlightReel() {
     );
   }
 
+  const remakeList = (
+    <MyPlayerReelList
+      token={token}
+      onRemaking={setRemaking}
+      onFixTiming={(handed, matchId) => { setClips(handed); if (matchId) chooseMatch(matchId); }}
+    />
+  );
+  // Same fragment and position as below, so the list keeps its state while remaking.
+  if (remaking) return <>{remakeList}</>;
+
   return (
     <>
+      {remakeList}
       <p style={styles.lead}>
         Pick a Stat Book match and a player, then the videos you filmed at that match. Loggerhead
         finds each of their big plays in the videos and joins them into one reel.
