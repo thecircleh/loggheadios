@@ -23,7 +23,7 @@ workflows:
         XCODE_SCHEME: "App"
         BUNDLE_ID: "com.loggerheadstat.app"
         REACT_APP_API_URL: "https://api.loggerhead.app"
-        APP_VERSION: "5.1"
+        APP_VERSION: "5.1.1"
         # "true" also builds a zipped iPhone Simulator app (artifact Loggerhead-simulator.zip) for
         # Meta's Facebook Login App Review. Turn off once Meta has approved; it adds build time.
         SIMULATOR_BUILD: "false"
@@ -424,7 +424,7 @@ workflows:
       vars:
         PACKAGE_NAME: "com.loggerheadstat.app"
         REACT_APP_API_URL: "https://api.loggerhead.app"
-        APP_VERSION: "5.1"
+        APP_VERSION: "5.1.1"
         # R8 code shrinking: OFF because the 4.8.6.1 build with it on crashed when opening the camera
         # to stream. Google Play needs it by Feb 15, 2027: get the crash stack trace, fix the keep
         # rules (plugins/*/android/consumer-rules.pro), then set this back to "true".

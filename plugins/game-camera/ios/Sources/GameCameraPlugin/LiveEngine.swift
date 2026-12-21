@@ -68,6 +68,7 @@ final class LiveEngine {
     private var connected = false
     private var hot = false
     private var heatObserver: NSObjectProtocol?
+    private var screenObservers: [NSObjectProtocol] = []
     /// The back camera, for pinch-to-zoom (zoom on the camera reaches the stream and the copy).
     private(set) var camera: AVCaptureDevice?
 
@@ -130,7 +131,10 @@ final class LiveEngine {
         watchHeat()
 
         await mixer.addOutput(stream)
-        if saveCopy { await mixer.addOutput(recorder) }
+        if saveCopy {
+            await mixer.addOutput(recorder)
+            watchScreen()
+        }
         await mixer.addOutput(previewView)
         await mixer.startRunning()
     }
@@ -188,6 +192,28 @@ final class LiveEngine {
             Task { @MainActor in self?.applyHeat() }
         }
         applyHeat()
+    }
+
+    /// Closes the open video file when the app leaves the screen, and carries on when it's back.
+    private func watchScreen() {
+        let center = NotificationCenter.default
+        let recorder = self.recorder
+        screenObservers = [
+            center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+                Task { @MainActor in
+                    let task = UIApplication.shared.beginBackgroundTask(withName: "Close game video piece")
+                    recorder.leave {
+                        Task { @MainActor in
+                            if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
+                        }
+                    }
+                }
+            },
+            center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in
+                // Same route as above, so a quick there-and-back can't arrive in the wrong order.
+                Task { @MainActor in recorder.comeBack() }
+            }
+        ]
     }
 
     private func applyHeat() {
@@ -315,10 +341,16 @@ final class LiveEngine {
             result.timeline = joined.timeline
             if joined.url == nil {
                 result.message = output.error
-            } else if output.failures > 0 {
-                let times = output.failures == 1 ? "once" : "\(output.failures) times"
-                let why = output.error ?? "unknown reason"
-                var text = "Writing the video to this phone was interrupted \(times) (\(why)) and started again by itself. A few seconds may be missing there."
+            } else if output.failures > 0 || !output.gaps.isEmpty {
+                var text: String
+                if output.gaps.isEmpty {
+                    let times = output.failures == 1 ? "once" : "\(output.failures) times"
+                    text = "Writing the video to this phone was interrupted \(times) (\(output.error ?? "unknown reason")) and started again by itself. A second or two may be missing there."
+                } else {
+                    text = "Part of the match isn't in this video: " + output.gaps.prefix(3).map(\.text).joined(separator: "; ")
+                    if output.gaps.count > 3 { text += "; and \(output.gaps.count - 3) more" }
+                    text += "."
+                }
                 if !joined.extras.isEmpty { text += " It's saved as \(joined.extras.count + 1) videos." }
                 result.message = text
             }
@@ -336,6 +368,8 @@ final class LiveEngine {
         if isRecording || wantLive { await stop() }
         if let heatObserver { NotificationCenter.default.removeObserver(heatObserver) }
         heatObserver = nil
+        screenObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        screenObservers = []
         await mixer.stopRunning()
         try? await mixer.attachAudio(nil)
         try? await mixer.attachVideo(nil)

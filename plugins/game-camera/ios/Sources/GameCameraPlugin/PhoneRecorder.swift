@@ -53,8 +53,9 @@ enum GameVideos {
 /// Replaces HaishinKit's StreamRecorder, which hands each frame over in its own Task (so frames
 /// can arrive out of order) and, once a single write fails, drops everything after it without
 /// saying so. Here frames are written in order on one queue, and if writing fails (the app went
-/// to the background, a call came in, the sound changed) a new piece starts within seconds. The
-/// pieces are joined into one video at the end.
+/// to the background, a call came in, the sound changed) a new piece starts right away. The
+/// pieces are joined into one video at the end. If the sound stops arriving, the video carries on
+/// in a piece without sound: a file that expects sound holds the video back until some comes.
 final class PhoneRecorder: MediaMixerOutput, @unchecked Sendable {
     struct Piece {
         let url: URL
@@ -62,8 +63,22 @@ final class PhoneRecorder: MediaMixerOutput, @unchecked Sendable {
         let at: Double
     }
 
+    /// Part of the match that isn't in the video.
+    struct Gap {
+        /// Seconds after the first frame of the recording.
+        let at: Double
+        let length: Double
+        let why: String
+
+        var text: String {
+            let start = Int(at)
+            return String(format: "about %d seconds at %d:%02d, when %@", max(1, Int(length.rounded())), start / 60, start % 60, why)
+        }
+    }
+
     struct Output {
         let pieces: [Piece]
+        let gaps: [Gap]
         let failures: Int
         let error: String?
     }
@@ -94,14 +109,26 @@ final class PhoneRecorder: MediaMixerOutput, @unchecked Sendable {
     private var pieces: [Piece] = []
     private var failures = 0
     private var lastError: String?
+    /// The sound stopped arriving: write without it until it's back.
+    private var soundGone = false
+    /// The app isn't on screen: the camera is off and files can't be written.
+    private var away = false
+    private var wasAway = false
+    private var cameraStopped = false
+    private var gaps: [Gap] = []
+    private var lastFrame = CMTime.invalid
+    private var lastWritten = CMTime.invalid
     private let finishing = DispatchGroup()
 
-    private static let stallSeconds = 5.0
+    private static let stallSeconds = 2.0
+    private static let quietSeconds = 1.0
+    private static let gapSeconds = 1.0
 
     // Read by the camera screen to show that the copy is really being written.
     private let lock = NSLock()
     private var savedSeconds = 0.0
     private var lastSaved: Date?
+    private var soundArrived: Date?
 
     /// Seconds of video written so far, and whether writing is happening right now.
     var progress: (seconds: Double, writing: Bool) {
@@ -116,6 +143,7 @@ final class PhoneRecorder: MediaMixerOutput, @unchecked Sendable {
         lock.lock()
         savedSeconds = 0
         lastSaved = nil
+        soundArrived = nil
         lock.unlock()
         queue.async {
             self.expectAudio = expectAudio
@@ -127,7 +155,35 @@ final class PhoneRecorder: MediaMixerOutput, @unchecked Sendable {
             self.pieces = []
             self.failures = 0
             self.lastError = nil
+            self.soundGone = false
+            self.away = false
+            self.wasAway = false
+            self.cameraStopped = false
+            self.gaps = []
+            self.lastFrame = .invalid
+            self.lastWritten = .invalid
             self.active = true
+        }
+    }
+
+    /// The app is leaving the screen: finish the open file properly, or its end would be lost.
+    func leave(done: @escaping @Sendable () -> Void) {
+        queue.async {
+            self.away = true
+            self.wasAway = true
+            // Back on screen, start with the picture alone: the sound can take a moment.
+            self.audioFormat = nil
+            self.soundGone = true
+            self.closePiece()
+            self.finishing.notify(queue: self.queue, execute: done)
+        }
+    }
+
+    /// The app is on screen again: the next frame starts a new piece.
+    func comeBack() {
+        queue.async {
+            self.away = false
+            self.retryAt = .distantPast
         }
     }
 
@@ -137,7 +193,7 @@ final class PhoneRecorder: MediaMixerOutput, @unchecked Sendable {
                 self.active = false
                 self.closePiece()
                 self.finishing.notify(queue: self.queue) {
-                    continuation.resume(returning: Output(pieces: self.pieces, failures: self.failures, error: self.lastError))
+                    continuation.resume(returning: Output(pieces: self.pieces, gaps: self.gaps, failures: self.failures, error: self.lastError))
                 }
             }
         }
@@ -152,6 +208,9 @@ final class PhoneRecorder: MediaMixerOutput, @unchecked Sendable {
     func mixer(_ mixer: MediaMixer, didOutput buffer: AVAudioPCMBuffer, when: AVAudioTime) {
         // Copies the sound, so the mixer can reuse its buffer.
         guard let sample = PhoneRecorder.sampleBuffer(buffer, when: when) else { return }
+        lock.lock()
+        soundArrived = Date()
+        lock.unlock()
         queue.async { self.writeAudio(sample) }
     }
 
@@ -162,10 +221,19 @@ final class PhoneRecorder: MediaMixerOutput, @unchecked Sendable {
               CMFormatDescriptionGetMediaType(format) == kCMMediaType_Video else { return }
         let time = CMSampleBufferGetPresentationTimeStamp(sample)
         guard time.isValid else { return }
+        let cameraGap = lastFrame.isValid ? CMTimeGetSeconds(CMTimeSubtract(time, lastFrame)) : 0
+        if !lastFrame.isValid || time > lastFrame { lastFrame = time }
+        if cameraGap > PhoneRecorder.gapSeconds && !wasAway { cameraStopped = true }
+        guard !away else { return }
+        if audioInput != nil && soundIsQuiet() {
+            soundGone = true
+            audioFormat = nil
+            closePiece()
+        }
         if writer == nil {
             guard Date() >= retryAt else { return }
             // Both tracks have to exist before writing starts: give the sound up to 2 seconds.
-            if expectAudio && audioFormat == nil {
+            if expectAudio && audioFormat == nil && !soundGone {
                 let since = waitingSince ?? Date()
                 waitingSince = since
                 if Date().timeIntervalSince(since) < 2 { return }
@@ -185,7 +253,9 @@ final class PhoneRecorder: MediaMixerOutput, @unchecked Sendable {
             return
         }
         guard videoInput.append(sample) else { failed(writer.error); return }
+        noteGap(before: time)
         lastVideo = time
+        lastWritten = time
         lastVideoWrite = Date()
         lock.lock()
         if let first = firstStart { savedSeconds = CMTimeGetSeconds(CMTimeSubtract(time, first)) }
@@ -193,9 +263,36 @@ final class PhoneRecorder: MediaMixerOutput, @unchecked Sendable {
         lock.unlock()
     }
 
+    private func soundIsQuiet() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return soundArrived.map { Date().timeIntervalSince($0) > PhoneRecorder.quietSeconds } ?? false
+    }
+
+    /// Remembers a jump in what was written, and the reason, to tell the person afterwards.
+    private func noteGap(before time: CMTime) {
+        defer {
+            wasAway = false
+            cameraStopped = false
+        }
+        guard lastWritten.isValid, let first = firstStart else { return }
+        let length = CMTimeGetSeconds(CMTimeSubtract(time, lastWritten))
+        guard length > PhoneRecorder.gapSeconds else { return }
+        let why: String
+        if wasAway {
+            why = "the app wasn't on screen"
+        } else if cameraStopped {
+            why = "the camera stopped sending pictures"
+        } else {
+            why = "writing was interrupted (\(lastError ?? "the phone was busy"))"
+        }
+        gaps.append(Gap(at: CMTimeGetSeconds(CMTimeSubtract(lastWritten, first)), length: length, why: why))
+    }
+
     private func writeAudio(_ sample: CMSampleBuffer) {
         guard active, !soundUnusable, let format = CMSampleBufferGetFormatDescription(sample) else { return }
         audioFormat = format
+        soundGone = false
         guard let writer = writer else { return }
         // The sound changed (headphones, a call) or only just arrived: the open file can't take
         // it, so the next frame starts a new piece that can.
@@ -218,7 +315,7 @@ final class PhoneRecorder: MediaMixerOutput, @unchecked Sendable {
             let url = try GameVideos.newFile("mp4")
             let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
             // Written in short pieces, so the video so far plays even if the app is killed.
-            writer.movieFragmentInterval = CMTime(seconds: 5, preferredTimescale: 600)
+            writer.movieFragmentInterval = CMTime(seconds: 1, preferredTimescale: 600)
             let size = CMVideoFormatDescriptionGetDimensions(format)
             let video = AVAssetWriterInput(mediaType: .video, outputSettings: [
                 AVVideoCodecKey: AVVideoCodecType.h264,
@@ -274,7 +371,8 @@ final class PhoneRecorder: MediaMixerOutput, @unchecked Sendable {
         lastError = error?.localizedDescription ?? "unknown error"
         NSLog("Loggerhead recorder: writing failed (%d): %@", failures, String(describing: error))
         forgetWriter()
-        retryAt = Date().addingTimeInterval(Double(min(failures, 5)))
+        // Straight away the first time, then up to 2 seconds apart if it keeps failing.
+        retryAt = Date().addingTimeInterval(Double(min(failures - 1, 4)) * 0.5)
     }
 
     private func closePiece() {
