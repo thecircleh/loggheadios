@@ -16,6 +16,7 @@ import com.pedro.encoder.input.sources.audio.MicrophoneSource;
 import com.pedro.encoder.input.sources.video.Camera2Source;
 import com.pedro.library.base.recording.RecordController;
 import com.pedro.library.rtmp.RtmpStream;
+import com.pedro.library.util.Mpeg2TsMuxerRecordController;
 import com.pedro.library.util.QueueAwareBitrateAdapter;
 import java.io.File;
 import java.io.IOException;
@@ -38,8 +39,7 @@ final class LiveSession implements ConnectChecker {
         void onRecordingStarted(long startedAt);
         /** The local copy is being turned into an MP4 (can take a minute for a long match). */
         void onRecordingFinishing();
-        /** missing: parts of the match that aren't in the video, in words, or null. */
-        void onRecordingStopped(Recordings.Video video, long durationMs, String error, String missing);
+        void onRecordingStopped(Recordings.Video video, long durationMs, String error);
         /** Every second while live: what's actually being sent, and good | fair | poor.
          *  missing: "" normally, or "no sound" / "no video" if that part has stopped arriving. */
         void onHealth(long sentBitsPerSecond, String level, boolean hot, String missing);
@@ -74,7 +74,6 @@ final class LiveSession implements ConnectChecker {
     private final Camera2Source camera;
     private final ImageFilterRender overlay = new ImageFilterRender();
     private final ImageFilterRender brand = new ImageFilterRender();
-    private final BufferedRecorder recorder = new BufferedRecorder();
     private final Context context;
     private final QueueAwareBitrateAdapter bitrateAdapter;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -92,7 +91,7 @@ final class LiveSession implements ConnectChecker {
     private File file;
     private long startedAt;
     private long startElapsed;
-    private volatile String recordError;
+    private String recordError;
     private Object thermalListener;
     // For spotting a stream that sends video but no sound (or the reverse).
     private long liveSince;
@@ -139,7 +138,7 @@ final class LiveSession implements ConnectChecker {
 
     /** Sets up the camera and encoders. Returns false if this phone can't stream. */
     boolean prepare() {
-        stream.setRecordController(recorder);
+        stream.setRecordController(new Mpeg2TsMuxerRecordController());
         boolean video;
         try {
             video = stream.prepareVideo(quality.width, quality.height, quality.bitrate, 30, 2, 0, -1, -1, 1920, 1080, RECORD_BITRATE);
@@ -329,12 +328,11 @@ final class LiveSession implements ConnectChecker {
             long duration = SystemClock.elapsedRealtime() - startElapsed;
             File ts = file;
             String error = recordError;
-            String missing = recorder.problems();
             events.onRecordingFinishing();
             // Turning the TS into an MP4 reads and writes the whole file: off the main thread.
             new Thread(() -> {
                 Recordings.Video video = Recordings.finish(context, ts);
-                main.post(() -> events.onRecordingStopped(video, duration, error, missing));
+                main.post(() -> events.onRecordingStopped(video, duration, error));
             }, "loggerhead-finish-video").start();
         }
     }
@@ -349,7 +347,7 @@ final class LiveSession implements ConnectChecker {
         events.onLive("ended", "");
         if (!saveCopy && recording) {
             recording = false;
-            events.onRecordingStopped(null, SystemClock.elapsedRealtime() - startElapsed, null, null);
+            events.onRecordingStopped(null, SystemClock.elapsedRealtime() - startElapsed, null);
         }
     }
 

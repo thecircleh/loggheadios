@@ -285,7 +285,7 @@ public class GameCameraPlugin extends Plugin {
         }
 
         @Override
-        public void onRecordingStopped(Recordings.Video video, long durationMs, String error, String missing) {
+        public void onRecordingStopped(Recordings.Video video, long durationMs, String error) {
             isRecording = false;
             updateRecordButton();
             if ("ended".equals(liveState) || "".equals(liveState)) setLiveBadge("", Color.WHITE);
@@ -303,7 +303,6 @@ public class GameCameraPlugin extends Plugin {
                 data.put("durationMs", video.durationMs > 0 ? video.durationMs : durationMs);
                 data.put("startedAt", startedAt);
                 if (error != null) data.put("message", "Recording stopped early (" + error + ").");
-                else if (missing != null) data.put("message", "Part of the match isn't in this video: " + missing + ".");
             } else {
                 data.put("state", "error");
                 data.put("message", "The recording couldn't be saved" + (error != null ? " (" + error + ")." : "."));
