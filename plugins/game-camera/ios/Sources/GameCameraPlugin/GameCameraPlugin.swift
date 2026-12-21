@@ -27,7 +27,8 @@ public class GameCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureFileOutputR
         CAPPluginMethod(name: "showPlay", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "mark", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "deviceStatus", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "recoverRecordings", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "recoverRecordings", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "deleteRecording", returnType: CAPPluginReturnPromise)
     ]
 
     private let session = AVCaptureSession()
@@ -481,6 +482,27 @@ public class GameCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureFileOutputR
                 }
                 call.resolve(["recordings": list])
             }
+        }
+    }
+
+    /// Deletes one finished game video. Only a file directly in the game video folder.
+    @objc func deleteRecording(_ call: CAPPluginCall) {
+        guard let path = call.getString("path"), !path.isEmpty, let folder = try? GameVideos.folder() else {
+            call.reject("Missing video.")
+            return
+        }
+        let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+        guard url.deletingLastPathComponent().path == folder.resolvingSymlinksInPath().path else {
+            call.reject("That isn't a game video.")
+            return
+        }
+        do {
+            if FileManager.default.fileExists(atPath: url.path) {
+                try FileManager.default.removeItem(at: url)
+            }
+            call.resolve()
+        } catch {
+            call.reject("Couldn't delete the video: \(error.localizedDescription)")
         }
     }
 

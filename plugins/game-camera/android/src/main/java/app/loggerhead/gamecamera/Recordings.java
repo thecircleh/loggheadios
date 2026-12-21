@@ -154,6 +154,32 @@ final class Recordings {
         }
     }
 
+    /**
+     * Deletes a finished video this app made: a gallery entry in Movies/Loggerhead, or a file in
+     * the app's own recordings folder. Anything else is refused.
+     */
+    static void delete(Context context, String path, String uri) throws IOException {
+        if (uri != null && uri.startsWith("content://")) { // Android 10: known only by its gallery entry
+            Uri item = Uri.parse(uri);
+            if (!MediaStore.AUTHORITY.equals(item.getAuthority())) throw new IOException("not a game video");
+            context.getContentResolver().delete(item, null, null);
+            return;
+        }
+        if (path == null || path.isEmpty()) throw new IOException("missing video");
+        File file = new File(path).getCanonicalFile();
+        File parent = file.getParentFile();
+        File gallery = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "Loggerhead");
+        boolean inGallery = gallery.getCanonicalFile().equals(parent);
+        if (!inGallery && !dir(context).getCanonicalFile().equals(parent)) throw new IOException("not a game video");
+        if (!file.exists()) return;
+        if (inGallery) {
+            // Through the gallery, so its entry goes too.
+            context.getContentResolver().delete(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                MediaStore.Video.Media.DATA + "=?", new String[] { file.getAbsolutePath() });
+        }
+        if (file.exists() && !file.delete()) throw new IOException("the phone didn't allow it");
+    }
+
     private static File finishNow(File ts) {
         if (!ts.exists() || ts.length() == 0) {
             //noinspection ResultOfMethodCallIgnored

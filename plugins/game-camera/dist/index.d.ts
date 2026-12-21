@@ -63,6 +63,8 @@ export interface GameCameraPlugin {
   deviceStatus(): Promise<DeviceStatus>;
   /** Videos left behind when the app closed mid-recording, ready to save (camera must be closed). */
   recoverRecordings(): Promise<{ recordings: RecordingEvent[] }>;
+  /** Deletes a finished game video (only ones this camera made), from the path and uri it was reported with. */
+  deleteRecording(options: { path: string; uri: string }): Promise<void>;
   /** Stops any recording and removes the camera. Emits 'closed'. */
   close(): Promise<void>;
   /** Scoreboard text on the camera screen, e.g. title "Lakers 18 – 16 Waves", subtitle "Set 2". */

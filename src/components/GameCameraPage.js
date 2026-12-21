@@ -8,6 +8,7 @@ import { getApiUrl } from '../utils/getApiUrl';
 import { VideoResult, isAndroid, savedPlace, styles } from './clipStitcherShared';
 import ConnectionNotice from './ConnectionNotice';
 import { REEL_HANDOFF_KEY } from './HighlightReel';
+import { MyPlayerPlays, MyPlayerSetup, loadMyPlayer, saveMyPlayer } from './MyPlayerPlays';
 import { QUALITIES, checkConnection, deviceWarnings } from '../utils/streamCheck';
 import { trackFeature, trackFeatureLength } from '../utils/featureUsage';
 import { createStreamLog } from '../utils/streamQuality';
@@ -107,6 +108,7 @@ export default function GameCameraPage() {
   const [checking, setChecking] = useState(false);
   const [preflight, setPreflight] = useState(null); // warnings to confirm before opening the camera
   const [finishing, setFinishing] = useState(false);
+  const [myPlayer, setMyPlayer] = useState(loadMyPlayer); // "Keep only my player's plays"
   // Connect YouTube: Loggerhead makes the broadcast (see utils/youtube.js).
   const [yt, setYt] = useState(null); // { connected, channelTitle }
   const [fb, setFb] = useState(null); // Connect Facebook: { connected, pages, pageId, pageName }
@@ -670,6 +672,19 @@ export default function GameCameraPage() {
   }
 
   const latest = recordings[recordings.length - 1];
+  // The newest filmed match's videos, to find the player's plays in. Recovered videos and pieces
+  // that couldn't be joined have no rally markers, so they aren't used (or ever deleted).
+  const lastMatchId = [...recordings].reverse().find((r) => r.matchId)?.matchId;
+  const matchVideos = recordings.filter((r) => lastMatchId && r.matchId === lastMatchId && !r.recovered && !r.extra && r.durationMs > 0);
+  const updateMyPlayer = (next) => {
+    setMyPlayer(next);
+    saveMyPlayer(next);
+  };
+  const openReel = (matchId, clips) => {
+    // Hand the videos and match to the highlight reel (it finds the plays by marker).
+    try { sessionStorage.setItem(REEL_HANDOFF_KEY, JSON.stringify({ matchId, clips })); } catch {}
+    navigate('/stitch?mode=reel');
+  };
 
   return (
     <div style={styles.page}>
@@ -687,6 +702,18 @@ export default function GameCameraPage() {
         <ConnectionNotice service="facebook" status={fb} onReconnect={() => startConnect('facebook')} />
       )}
 
+      {myPlayer.on && (
+        <MyPlayerPlays
+          value={myPlayer}
+          onChange={updateMyPlayer}
+          recordings={matchVideos}
+          token={token}
+          cameraOpen={cameraOpen}
+          onDeleted={(paths) => setRecordings((prev) => prev.filter((r) => !paths.includes(r.path)))}
+          onFixTiming={(clips, matchId) => openReel(matchId, clips)}
+        />
+      )}
+
       {latest && (
         <>
           <VideoResult
@@ -695,21 +722,12 @@ export default function GameCameraPage() {
             detail={latest.markers?.length ? `${latest.markers.length} rallies marked` : undefined}
           />
           {link && latest.markers?.length > 0 && (
-            <button type="button" style={styles.link} onClick={() => {
-              // Hand the video and match to the highlight reel (it finds the plays by marker).
-              try {
-                sessionStorage.setItem(REEL_HANDOFF_KEY, JSON.stringify({
-                  matchId: latest.matchId,
-                  clip: {
-                    id: isAndroid() ? latest.uri : latest.path,
-                    name: 'Game video',
-                    durationMs: latest.durationMs,
-                    createdAt: latest.startedAt,
-                  },
-                }));
-              } catch {}
-              navigate('/stitch?mode=reel');
-            }}>
+            <button type="button" style={styles.link} onClick={() => openReel(latest.matchId, [{
+              id: isAndroid() ? latest.uri : latest.path,
+              name: 'Game video',
+              durationMs: latest.durationMs,
+              createdAt: latest.startedAt,
+            }])}>
               Make a highlight reel from this match →
             </button>
           )}
@@ -1105,6 +1123,8 @@ export default function GameCameraPage() {
 
       <div className="card" style={{ marginTop: 14 }}>
         <p style={styles.stepTitle}>3. Film</p>
+        <MyPlayerSetup value={myPlayer} onChange={updateMyPlayer} matchId={link?.matchId} token={token}
+          keepsVideo={!streaming || saveCopy} />
         {preflight && (
           <div style={{ border: '1px solid #f59e0b', background: 'rgba(245,158,11,0.08)', borderRadius: 10, padding: '10px 12px', margin: '0 0 10px' }}>
             <p style={{ margin: '0 0 6px', fontWeight: 700, fontSize: 14 }}>Before you start</p>

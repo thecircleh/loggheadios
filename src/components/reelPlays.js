@@ -116,6 +116,8 @@ export function reelPlays(match, stats, player, typeKeys) {
       const score = scoreAt(rallies, stat.t);
       return {
         t: stat.t,
+        loggedAt: stat.loggedAt,
+        room: stat.room,
         typeKey: type.key,
         what: type.caption,
         who,
@@ -197,7 +199,7 @@ export function markerAnchors(rallyLog, recordings, clips) {
 
 // Finds each play in the videos. offsetMs shifts play times to the video's clock (if the
 // filming phone's clock differs from the logging phone's); anchors (above) come first.
-export function placePlays(plays, clips, offsetMs, length, anchors = [], mode = 'live') {
+export function placePlays(plays, clips, offsetMs, length, anchors = [], mode = 'live', lateMs = 3000) {
   // [{ clip, start }] on the chosen clock
   const spans = mode === 'watched'
     ? watchTimeline(clips)
@@ -207,7 +209,7 @@ export function placePlays(plays, clips, offsetMs, length, anchors = [], mode = 
   for (const play of plays) {
     const vt = play.t + offsetAt(anchors, play.t) + offsetMs;
     // The tap can come a moment after the parent stopped filming.
-    const span = spans.find((s) => vt >= s.start - 1000 && vt <= s.start + s.clip.durationMs + 3000);
+    const span = spans.find((s) => vt >= s.start - 1000 && vt <= s.start + s.clip.durationMs + lateMs);
     if (!span) {
       missed.push(play);
       continue;
@@ -249,6 +251,7 @@ export function reelSegments(placed, withCaptions) {
   for (const p of placed) {
     const prev = merged[merged.length - 1];
     if (prev && prev.id === p.id && p.startMs <= prev.endMs + 500) {
+      prev.startMs = Math.min(prev.startMs, p.startMs);
       prev.endMs = Math.max(prev.endMs, p.endMs);
       if (!prev.whats.includes(p.play.what)) prev.whats.push(p.play.what);
     } else {
@@ -261,4 +264,80 @@ export function reelSegments(placed, withCaptions) {
     endMs: Math.round(s.endMs),
     caption: withCaptions ? [s.whats.join(' + '), s.who, s.when].filter(Boolean).join(' · ') : '',
   }));
+}
+
+// ── "Keep only my player's plays" (MyPlayerPlays.js) ──────────────────────────
+
+// Everyone on the match, in number order, plus anyone with stats who isn't on it any more.
+export function matchRoster(match, stats = []) {
+  const players = new Map();
+  for (const p of [...(match?.courtPlayers || []), ...(match?.benchPlayers || [])]) {
+    if (p && p._id && p.name && p.name !== '?') players.set(String(p._id), { id: String(p._id), name: p.name, number: p.number });
+  }
+  for (const s of stats) {
+    if (!players.has(s.playerId) && s.who) players.set(s.playerId, { id: s.playerId, name: s.who });
+  }
+  const order = (p) => (Number.isFinite(parseInt(p.number, 10)) ? parseInt(p.number, 10) : 1000);
+  return [...players.values()].sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name));
+}
+
+// The remembered player on this match: the same player, or the only one with that name (a new
+// season's or another team's roster gives them a new id).
+export function matchPlayer(players, saved) {
+  if (!saved) return null;
+  const same = players.find((p) => p.id === saved.id);
+  if (same) return same;
+  const name = String(saved.name || '').trim().toLowerCase();
+  const named = name ? players.filter((p) => p.name.trim().toLowerCase() === name) : [];
+  return named.length === 1 ? named[0] : null;
+}
+
+// Stats are tapped after the play, now and then only once the rally is over. So these start well
+// before the tap, but never before the point that ended the previous rally.
+export const PLAY_LENGTHS = {
+  short: { label: 'Short', before: 6000, after: 2000 },
+  normal: { label: 'Normal', before: 12000, after: 2000 },
+  rally: { label: 'Whole rally', before: 30000, after: 2000 },
+};
+const AFTER_RALLY_MS = 8000; // the next serve takes longer than this, so a tap this soon after a point is about the rally before it
+const DEAD_BALL_MS = 3000;
+const LEAST_BEFORE_MS = 6000;
+const STOPPED_FILMING_MS = 15000; // logged this soon after filming stopped: still in the video
+
+// When the play was at the latest, and how far back its rally can go.
+function rallyWindow(points, t) {
+  let i = points.length - 1;
+  while (i >= 0 && points[i] > t) i -= 1;
+  let at = t;
+  if (i >= 0 && t - points[i] <= AFTER_RALLY_MS) {
+    at = points[i];
+    i -= 1;
+  }
+  return { at, room: i >= 0 ? Math.max(LEAST_BEFORE_MS, at - points[i] - DEAD_BALL_MS) : Infinity };
+}
+
+export const playKey = (play) => `${play.loggedAt}-${play.typeKey}`;
+
+// One player's plays in the videos Film a Match just recorded. Each video carries its own rally
+// markers, so nothing has to be matched up by length. earlier: { [playKey]: extra ms to go back }.
+export function findPlayerPlays(match, recordings, player, typeKeys, length, android, earlier = {}) {
+  const clips = recordings.map((r) => ({
+    id: android ? r.uri : r.path, name: 'Game video', durationMs: r.durationMs, createdAt: r.startedAt,
+  }));
+  if (!match || !player) return { counts: {}, plays: [], placed: [], clips };
+  const points = (match.rallyLog || []).map((r) => toMs(r.t)).filter(Number.isFinite).sort((a, b) => a - b);
+  // Moved to the rally they belong to first, so the caption shows that rally's score.
+  const stats = activeStats(match.actionLog).map((s) => ({ ...s, ...rallyWindow(points, s.t), loggedAt: s.t }));
+  const all = reelPlays(match, stats.map((s) => ({ ...s, t: s.at })), player, PLAY_TYPES.map((t) => t.key));
+  const counts = {};
+  for (const p of all) counts[p.typeKey] = (counts[p.typeKey] || 0) + 1;
+  const plays = all.filter((p) => typeKeys.includes(p.typeKey));
+  const anchors = recordings
+    .flatMap((r, i) => markerAnchors(match.rallyLog, [{ durationMs: r.durationMs, markers: r.markers }], [clips[i]]))
+    .sort((a, b) => a.t - b.t);
+  const placed = plays.flatMap((play) => {
+    const before = Math.min(length.before, play.room) + (earlier[playKey(play)] || 0);
+    return placePlays([play], clips, 0, { before, after: length.after }, anchors, 'live', STOPPED_FILMING_MS).placed;
+  });
+  return { counts, plays, placed, clips };
 }

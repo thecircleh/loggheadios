@@ -122,8 +122,9 @@ export default function HighlightReel() {
       handoff = JSON.parse(sessionStorage.getItem(REEL_HANDOFF_KEY) || 'null');
       sessionStorage.removeItem(REEL_HANDOFF_KEY);
     } catch {}
-    if (!handoff?.clip) return;
-    setClips([handoff.clip]);
+    const handed = handoff?.clips || (handoff?.clip ? [handoff.clip] : []);
+    if (!handed.length) return;
+    setClips(handed);
     if (handoff.matchId) chooseMatch(handoff.matchId);
   }, []);
 
@@ -542,7 +543,7 @@ function FindPlay({ play, clips, initialClipId, initialSec, onDone, onCancel }) 
 }
 
 // Plays one play's stretch of the video on a loop, muted, to check the timing.
-function ReelPreview({ segment }) {
+export function ReelPreview({ segment }) {
   const ref = useRef(null);
   const start = segment.startMs / 1000;
   const end = segment.endMs / 1000;

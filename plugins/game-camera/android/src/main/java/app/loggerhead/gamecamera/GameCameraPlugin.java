@@ -502,6 +502,22 @@ public class GameCameraPlugin extends Plugin {
         }, "loggerhead-recover").start();
     }
 
+    /** Deletes one finished game video (see Recordings.delete). */
+    @PluginMethod
+    public void deleteRecording(PluginCall call) {
+        final String path = call.getString("path", "");
+        final String uri = call.getString("uri", "");
+        final Context context = getContext();
+        new Thread(() -> {
+            try {
+                Recordings.delete(context, path, uri);
+                call.resolve();
+            } catch (Exception e) {
+                call.reject("Couldn't delete the video: " + e.getMessage());
+            }
+        }, "loggerhead-delete").start();
+    }
+
     @PluginMethod
     public void mark(PluginCall call) {
         JSObject ret = new JSObject();
