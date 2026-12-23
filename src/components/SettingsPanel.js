@@ -173,6 +173,7 @@ const SettingsPanel = ({
   const [pointsDeciding, setPointsDeciding] = useState(() => matchSettings?.pointsDeciding ?? 15);
   const [newPlayerName, setNewPlayerName] = useState('');
   const [newPlayerNumber, setNewPlayerNumber] = useState('');
+  const [addingPlayer, setAddingPlayer] = useState(false); // one save at a time (a double tap made a duplicate)
   const [savedMatches, setSavedMatches] = useState([]);
   const [scheduledMatches, setScheduledMatches] = useState([]);
   const [scheduleDate, setScheduleDate] = useState('');
@@ -504,7 +505,7 @@ const SettingsPanel = ({
     setEditingPlayer(player);
     setPlayerEditFormData({
       name: player.name || '',
-      number: player.number || '',
+      number: player.number ?? '', // keep #0
       position: player.position || '',
       isLibero: player.isLibero || false
     });
@@ -515,9 +516,10 @@ const SettingsPanel = ({
     if (!editingPlayer) return;
     
     try {
-      // Validate number
-      const playerNumber = parseInt(playerEditFormData.number);
-      if (isNaN(playerNumber) || playerNumber < 0) {
+      // Validate number. Beach players have no jersey number (the field is hidden), so it's
+      // left as it is.
+      const playerNumber = isCurrentTeamBeach ? null : parseInt(playerEditFormData.number);
+      if (!isCurrentTeamBeach && (isNaN(playerNumber) || playerNumber < 0)) {
         alert('Please enter a valid player number (0 or greater)');
         return;
       }
@@ -529,7 +531,7 @@ const SettingsPanel = ({
       }
 
       // Check if number is already taken by another player
-      const existingPlayer = benchPlayers.find(
+      const existingPlayer = !isCurrentTeamBeach && benchPlayers.find(
         p => p._id !== editingPlayer._id && 
         p.number === playerNumber
       );
@@ -544,7 +546,7 @@ const SettingsPanel = ({
   `${API_URL}/api/players/${editingPlayer._id}`,
   {
     name: playerEditFormData.name.trim(),
-    number: playerNumber,
+    number: playerNumber, // null on beach teams: no jersey numbers (clears an old 0)
     position: playerEditFormData.position,
     isLibero: playerEditFormData.isLibero
   },
@@ -641,6 +643,7 @@ const handleTeamNameBuilderSubmit = async (teamName, logoUrl = null, isBeachTeam
 
 const handleAddPlayer = async (e) => {
   e.preventDefault();
+  if (addingPlayer) return;
   const isBeach = isCurrentTeamBeach;
 
   if (!newPlayerName.trim()) {
@@ -660,6 +663,7 @@ const handleAddPlayer = async (e) => {
     return;
   }
 
+  setAddingPlayer(true);
   try {
     const res = await axios.post(
       `${API_URL}/api/players`,
@@ -675,7 +679,7 @@ const handleAddPlayer = async (e) => {
       }
     );
 
-    setBenchPlayers((prev) => [...prev, res.data]);
+    setBenchPlayers((prev) => (prev.some((p) => p._id === res.data._id) ? prev : [...prev, res.data]));
 
     setNewPlayerName("");
     setNewPlayerNumber("");
@@ -683,6 +687,8 @@ const handleAddPlayer = async (e) => {
   } catch (err) {
     console.error("Error adding player:", err);
     alert(err.response?.data?.error || "Failed to add player.");
+  } finally {
+    setAddingPlayer(false);
   }
 };
 
@@ -2709,7 +2715,7 @@ const nextScheduled = sortedScheduled.find((m) => !isPastDay(m));
               <div key={player._id} style={styles.playerCard}>
                 <div style={styles.playerInfo}>
                   <div><span style={styles.playerName}>{(player.name || "").slice(0, 20)}</span></div>
-                  {player.number != null && player.number !== '' && (
+                  {!isCurrentTeamBeach && player.number != null && player.number !== '' && (
                     <span style={styles.playerNumber}>#{player.number}</span>
                   )}
                   <small style={{ fontSize: '14px', color: '#888' }}>{player.position || '—'}</small>
@@ -2829,6 +2835,7 @@ const nextScheduled = sortedScheduled.find((m) => !isPastDay(m));
                 )}
                 <button
                   onClick={handleAddPlayer}
+                  disabled={addingPlayer}
                   style={{
                     padding: '9px 12px',
                     fontSize: 13,
