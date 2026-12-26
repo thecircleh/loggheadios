@@ -8,6 +8,7 @@ import SubscriptionButtons from "./SubscriptionButtons";
 import TeamNameBuilder from "./TeamNameBuilder";
 import PushNotificationSettings from "./PushNotificationSettings";
 import StreamKeySettings from "./StreamKeySettings";
+import ConnectAISettings from "./ConnectAISettings";
 import PushPrompt from "./PushPrompt";
 import { isPushSupported, getPushPermission, isPushEnabledHere } from "../utils/pushNotifications";
 
@@ -29,6 +30,7 @@ const SECTION_TITLES = {
   subscription: "Subscription",
   gifts: "Gift Codes",
   streaming: "Live Streaming",
+  ai: "Connect your AI",
   notifications: "Notifications",
   teams: "Teams",
   account: "Account & Location",
@@ -61,6 +63,14 @@ const Profile = ({ setCurrentMatchId, isNative }) => {
   const saveTimerRef = useRef(null);
 
   const [saveStatus, setSaveStatus] = useState(""); // '', 'Saving…', 'Saved', 'Error'
+  // Connect your AI shows once the server has it switched on (MCP_ENABLED); 404 until then.
+  const [aiAvailable, setAiAvailable] = useState(false);
+  useEffect(() => {
+    if (!token) return;
+    axios.get(`${API_URL}/api/mcp-auth/connections`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(() => setAiAvailable(true))
+      .catch(() => setAiAvailable(false));
+  }, [token]);
 
   const [profile, setProfile] = useState({
     email: "",
@@ -616,6 +626,7 @@ const Profile = ({ setCurrentMatchId, isNative }) => {
 
           <div className="profile-menu-group">
             {menuRow("streaming", "🔴", "Live Streaming", hasPremium ? "YouTube & Facebook" : "💎 Premium")}
+            {aiAvailable && menuRow("ai", "🤖", "Connect your AI", hasPremium ? "Claude & ChatGPT" : "💎 Premium")}
             {isPushSupported() && menuRow("notifications", "🔔", "Notifications", pushState || "")}
           </div>
 
@@ -1086,6 +1097,20 @@ const Profile = ({ setCurrentMatchId, isNative }) => {
           <div className="card" style={{ marginTop: 14, textAlign: "center" }}>
             <p style={{ color: "var(--text-muted)", fontSize: 14, margin: "0 0 14px", lineHeight: 1.5 }}>
               Stream your matches to YouTube or Facebook with the live score on screen. Live streaming is part of Premium.
+            </p>
+            <button type="button" className="primary-button" onClick={() => openSection("subscription")}>
+              See Premium
+            </button>
+          </div>
+        )
+      )}
+
+      {/* ── Connect your AI (Premium) ── */}
+      {section === "ai" && (
+        hasPremium ? <ConnectAISettings /> : (
+          <div className="card" style={{ marginTop: 14, textAlign: "center" }}>
+            <p style={{ color: "var(--text-muted)", fontSize: 14, margin: "0 0 14px", lineHeight: 1.5 }}>
+              Connect Claude or ChatGPT to Loggerhead and ask it about your team's stats. Connecting your AI is part of Premium.
             </p>
             <button type="button" className="primary-button" onClick={() => openSection("subscription")}>
               See Premium

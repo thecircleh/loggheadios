@@ -62,6 +62,11 @@ const Login = () => {
   // Handle success message from password reset
   const [successMessage, setSuccessMessage] = useState(location.state?.message || '');
 
+  // Back to the Allow page after signing in (Connect your AI). Only that page, so the link
+  // can't send people anywhere else.
+  const nextParam = new URLSearchParams(location.search).get('next') || '';
+  const next = nextParam.startsWith('/connect-ai?') ? nextParam : '';
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
@@ -74,7 +79,7 @@ const Login = () => {
 
       if (!response.data.token) throw new Error('No token received from server.');
       await setToken(response.data.token);
-      navigate('/');
+      navigate(next || '/');
     } catch (err) {
       setError(err.response?.data?.message || 'Login failed. Please try again.');
     }
@@ -101,7 +106,7 @@ const Login = () => {
             apiUrl={API_URL}
             onSignedIn={async ({ token, isNew }) => {
               await setToken(token);
-              navigate(isNew ? '/profile?section=account&welcome=1' : '/');
+              navigate(next || (isNew ? '/profile?section=account&welcome=1' : '/'));
             }}
           />
 

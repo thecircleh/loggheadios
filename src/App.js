@@ -21,6 +21,7 @@ import SettingsPanel from "./components/SettingsPanel";
 import Login from "./components/Login";
 import Register from "./components/Register";
 import Profile from "./components/Profile";
+import ConnectAIPage from "./components/ConnectAIPage";
 import HomePage from "./components/homepage";
 import PlayerStatsPage from "./components/PlayerStatsPage";
 import EnvCheck from './EnvCheck';
@@ -99,7 +100,7 @@ const getApiUrl = () => {
 
 const API_URL = getApiUrl(); 
 // Shown next to the logo; keep in step with APP_VERSION in codemagic.yaml.
-const APP_VERSION = "5.1.2";
+const APP_VERSION = "5.1.3";
 const AUTO_SAVE_DELAY = 5000;
 const PERIODIC_SAVE_INTERVAL = 300000;
 
@@ -5655,6 +5656,9 @@ if (location.pathname === "/match-tracking") {
               path="/puzzle/ball-carts"
               element={<PrivateRoute><SubscriberGame gameId="ballcarts"><BallCartGame isNative={isNativeApp} /></SubscriberGame></PrivateRoute>}
             />
+
+            {/* Connect your AI: the Allow page Claude or ChatGPT opens (signs in first if needed) */}
+            <Route path="/connect-ai" element={<ConnectAIPage />} />
 
             {/* Profile Page */}
             <Route
