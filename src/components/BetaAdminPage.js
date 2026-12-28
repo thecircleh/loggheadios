@@ -122,6 +122,25 @@ const isPayingSub = (u) => {
 };
 
 const BetaAdminPage = ({ isMobile = false, isNative = false }) => {
+  // One section at a time: the page was one very long scroll. Remembers the last tab.
+  const ADMIN_TABS = [
+    { key: "overview", label: "📊 Overview" },
+    { key: "users", label: "👥 Users" },
+    { key: "streams", label: "🎥 Streams" },
+    { key: "feedback", label: "💬 Feedback" },
+    { key: "data", label: "📦 Data" },
+  ];
+  const [tab, setTabState] = useState(() => {
+    try {
+      const t = localStorage.getItem("lh_admin_tab");
+      return ADMIN_TABS.some((x) => x.key === t) ? t : "overview";
+    } catch { return "overview"; }
+  });
+  const setTab = (t) => {
+    setTabState(t);
+    try { localStorage.setItem("lh_admin_tab", t); } catch {}
+    try { window.scrollTo({ top: 0 }); } catch {}
+  };
   const { token, user } = useAuth();
 
   const [users, setUsers] = useState([]);
@@ -1103,6 +1122,48 @@ const handleSendEmails = async () => {
         </button>
       </div>
 
+      {/* Section tabs */}
+      <div
+        role="tablist"
+        style={{
+          position: "sticky",
+          top: isNative ? "env(safe-area-inset-top)" : 0,
+          zIndex: 20,
+          display: "flex",
+          gap: 6,
+          overflowX: "auto",
+          WebkitOverflowScrolling: "touch",
+          padding: "8px 0",
+          margin: "0 0 16px",
+          background: "#fff",
+          borderBottom: "1px solid #e5e7eb",
+        }}
+      >
+        {ADMIN_TABS.map((t) => (
+          <button
+            key={t.key}
+            role="tab"
+            aria-selected={tab === t.key}
+            onClick={() => setTab(t.key)}
+            style={{
+              flex: "0 0 auto",
+              padding: "8px 14px",
+              borderRadius: 999,
+              border: tab === t.key ? "1px solid #2563EB" : "1px solid #d1d5db",
+              background: tab === t.key ? "#2563EB" : "#fff",
+              color: tab === t.key ? "#fff" : "#111827",
+              fontWeight: 700,
+              fontSize: 14,
+              cursor: "pointer",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {t.label}
+            {t.key === "users" ? ` (${users.length})` : ""}
+          </button>
+        ))}
+      </div>
+
       {message && (
         <div
           style={{
@@ -1116,6 +1177,7 @@ const handleSendEmails = async () => {
         </div>
       )}
 
+      {tab === "overview" && (<>
       {/* Stats */}
       <div style={{ display: "flex", gap: isMobile ? 10 : 20, marginBottom: isMobile ? 16 : 30, flexWrap: "wrap" }}>
         <div
@@ -1222,7 +1284,10 @@ const handleSendEmails = async () => {
               <button
                 key={f.key}
                 type="button"
-                onClick={() => setFilters({ ...filters, videoFeature: active ? "all" : f.key })}
+                onClick={() => {
+                  setFilters({ ...filters, videoFeature: active ? "all" : f.key });
+                  if (!active) setTab("users");
+                }}
                 title="Show these users in the table"
                 style={{
                   flex: 1, minWidth: 160, padding: 15, borderRadius: 8, textAlign: "left", cursor: "pointer",
@@ -1245,13 +1310,19 @@ const handleSendEmails = async () => {
           })}
         </div>
       </div>
+      </>)}
 
+      {tab === "streams" && (<>
       <StreamQualityPanel apiUrl={API_URL} token={token} />
+      </>)}
 
+      {tab === "feedback" && (<>
       <NpsResults apiUrl={API_URL} token={token} />
 
       <SubscribeSurveyResults apiUrl={API_URL} token={token} />
+      </>)}
 
+      {tab === "data" && (<>
       {/* Data Loading Section */}
       <div
         style={{
@@ -1401,7 +1472,9 @@ const handleSendEmails = async () => {
           </div>
         )}
       </div>
+      </>)}
 
+      {tab === "users" && (<>
       {/* Filters */}
       <div
         style={{
@@ -2000,6 +2073,7 @@ const handleSendEmails = async () => {
           </div>
         </div>
       )}
+      </>)}
 
       {/* Image Modal */}
       {showImageModal && (
@@ -2118,6 +2192,7 @@ const handleSendEmails = async () => {
         </div>
       )}
 
+      {tab === "users" && (<>
       {/* Pagination controls — top */}
       {(() => {
         const total = sortedUsers.length;
@@ -2452,7 +2527,9 @@ const handleSendEmails = async () => {
           })}
         </tbody>
       </table>}
+      </>)}
 
+      {tab === "overview" && (<>
       {/* Charts */}
       <h3>Registrations by Date</h3>
       <ResponsiveContainer width="100%" height={280}>
@@ -2489,6 +2566,7 @@ const handleSendEmails = async () => {
           <Bar dataKey="count" />
         </BarChart>
       </ResponsiveContainer>
+      </>)}
     </div>
   );
 };
