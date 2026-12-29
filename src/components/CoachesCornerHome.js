@@ -19,13 +19,6 @@ const CoachesCornerHome = () => {
       path: '/coaches-corner/practice',
       icon: '📚',
       color: '#2196F3'
-    },
-    {
-      title: '🎁 Referrals',
-      description: 'Invite other coaches and parents to earn rewards for growing the community, up to unlimited access to Coaches Corner',
-      path: '/coaches-corner/referrals',
-      icon: '💝',
-      color: '#FF9800'
     }
   ];
  

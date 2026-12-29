@@ -712,7 +712,6 @@ function CoachesCornerDropdown({ isOpen, onOpen, onClose, onHoverClose, onTrigge
           <a href="/coaches-corner" onClick={onClose} className="ios-dropdown-item primary-green">Home</a>
           <a href="/coaches-corner/drills" onClick={onClose} className="ios-dropdown-item">My Drills</a>
           <a href="/coaches-corner/practice" onClick={onClose} className="ios-dropdown-item">Practice Assist</a>
-          <a href="/coaches-corner/referrals" onClick={onClose} className="ios-dropdown-item">Referrals</a>
         </div>
       )}
     </div>
@@ -5331,6 +5330,7 @@ if (location.pathname === "/match-tracking") {
 {location.pathname !== "/login" && location.pathname !== "/register" && (
   <nav className={`ios-nav-links ${showMobileMenu ? "visible" : ""}`}>
     <Link to="/profile" onClick={closeAllDropdowns} className="ios-nav-link">Profile</Link>
+    <Link to="/referrals" onClick={closeAllDropdowns} className="ios-nav-link">🎁 Refer a Friend</Link>
     <Link to="/puzzle" onClick={closeAllDropdowns} className="ios-nav-link">🔵 Brain Break</Link>
     <Link to="/settings" onClick={closeAllDropdowns} className="ios-nav-link">Rosters & Matches</Link>
     <LoggingModeDropdown
@@ -5578,11 +5578,11 @@ if (location.pathname === "/match-tracking") {
               <Route path="practice-live" element={<PracticeLivePage />} />
               <Route path="practice-recap" element={<PracticeRecapPage />} />
 			  
-			  {/* /coaches-corner/referrals */}
-			  <Route path="referrals" element={<ReferralPage />} 
-/>
+			  {/* Referrals moved to /referrals (for everyone); keep old links working */}
+			  <Route path="referrals" element={<Navigate to="/referrals" replace />} />
             </Route>
 			
+            <Route path="/referrals" element={<PrivateRoute><div style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}><ReferralPage /></div></PrivateRoute>} />
             <Route path="/login" element={<Login />} />
             <Route path="/register" element={<Register />} />
 			<Route path="/viewer" element={<Viewer />} />

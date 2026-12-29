@@ -141,11 +141,12 @@ const BottomTabBar = ({ isNative, offlinePending = 0, isOnline = true }) => {
     {
       key: "profile",
       label: "Profile",
-      paths: ["/profile", "/roi-calendar", "/recruiting", "/stitch", "/puzzle"],
+      paths: ["/profile", "/referrals", "/roi-calendar", "/recruiting", "/stitch", "/puzzle"],
       hasMenu: true,
       onPress: () => toggleMenu("profile"),
       menuItems: [
         { label: "My Profile", path: "/profile" },
+        { label: "🎁 Refer a Friend", path: "/referrals" },
         { label: "Expenses", path: "/roi-calendar" },
         { label: "Recruiting Card", path: "/recruiting" },
         { label: "Stitch Game Clips", path: "/stitch" },
