@@ -83,7 +83,7 @@ const ReferralPage = () => {
   if (loading) {
     return (
       <div className="referral-page">
-        <div className="loading-spinner">Loading your referral info...</div>
+        <div className="loading-spinner">Loading your link...</div>
       </div>
     );
   }
@@ -147,8 +147,8 @@ const ReferralPage = () => {
         fill="#FFA500"
       />
     </svg>
-        <h1>Referral Program</h1>
-        <p className="subtitle">Share Loggerhead and earn free access to Coaches' Corner!</p>
+        <h1>Refer a Friend</h1>
+        <p className="subtitle">Know a coach, parent, player or team stat keeper who'd use Loggerhead? Share your link and earn free days.</p>
       </div>
 
       {/* How It Works Section */}
@@ -158,17 +158,17 @@ const ReferralPage = () => {
           <div className="step">
             <div className="step-number">1</div>
             <h3>Share Your Link</h3>
-            <p>Copy your unique referral link below and share it with coaches and players</p>
+            <p>Copy your link below and send it to anyone: coaches, parents, players, club directors</p>
           </div>
           <div className="step">
             <div className="step-number">2</div>
             <h3>They Subscribe</h3>
-            <p>When someone registers using your link and subscribes, you earn up to a month free!</p>
+            <p>When they sign up with your link and subscribe, you earn up to 30 free days</p>
           </div>
           <div className="step">
             <div className="step-number">3</div>
-            <h3>Enjoy Free Access, forever?</h3>
-            <p>Infinitely apply your earned days to extend your subscription for free</p>
+            <h3>Stack Your Free Days</h3>
+            <p>There's no limit. Every referral adds more free days to your subscription</p>
           </div>
         </div>
       </div>
@@ -203,9 +203,9 @@ const ReferralPage = () => {
 
       {/* Referral Link */}
       <div className="referral-link-section">
-        <h2>Your Unique Referral Link</h2>
+        <h2>Your Link</h2>
         <p className="section-description">
-          Share this link with anyone interested in Loggerhead. When they sign up and subscribe, you'll automatically earn rewards!
+          Anyone can use it. When they sign up and subscribe, your free days are added here automatically.
         </p>
         
         <div className="referral-code-display">
@@ -227,32 +227,32 @@ const ReferralPage = () => {
         </div>
         
         <div className="rewards-info">
-          <h3>💰 Earn Free Access:</h3>
+          <h3>🎁 What You Earn:</h3>
           <ul>
             <li>
               <span className="reward-icon">🏐</span>
-              <strong>Coach subscribes to Coaches Corner</strong> 
-              <span className="reward-amount">→ 7 days of full Coaches' Corner free</span>
+              <strong>Someone you refer joins Coaches' Corner</strong> 
+              <span className="reward-amount">→ 7 free days</span>
             </li>
             <li>
               <span className="reward-icon">📊</span>
-              <strong>Anyone subscribes to Monthly/Six Month/Yearly</strong> 
-              <span className="reward-amount">→ 30 days of full Coaches' Corner free</span>
+              <strong>Someone you refer subscribes (Monthly, 6 Month or Yearly)</strong> 
+              <span className="reward-amount">→ 30 free days</span>
             </li>
             <li>
               <span className="reward-icon">♾️</span>
-              <strong>Unlimited stacking</strong> 
-              <span className="reward-amount">→ Earn YEARS of free Coaches' Corner service!</span>
+              <strong>No limit</strong> 
+              <span className="reward-amount">→ Refer enough people and earn years free</span>
             </li>
           </ul>
           
           <div className="sharing-tips">
             <h4>💡 Sharing Tips:</h4>
             <ul>
-              <li>Share with your volleyball team's coaching staff</li>
-              <li>Post in volleyball Facebook groups or forums</li>
-              <li>Send to tournament directors and club administrators</li>
-              <li>Add to your email signature</li>
+              <li>Text it to the other parents on your team</li>
+              <li>Send it to your coach or club director</li>
+              <li>Share it with teammates and friends who play</li>
+              <li>Post it in your club's group chat or volleyball Facebook groups</li>
             </ul>
           </div>
         </div>
@@ -264,7 +264,7 @@ const ReferralPage = () => {
         {referrals.length === 0 ? (
           <div className="empty-state">
             <p>📭 No referrals yet.</p>
-            <p>Share your link above to start earning free access!</p>
+            <p>Share your link above to start earning free days.</p>
           </div>
         ) : (
           <div className="table-container">
